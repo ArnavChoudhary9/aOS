@@ -8,15 +8,17 @@
 #![no_std]
 #![no_main]
 
-mod arch;
+// First, so its macros are in scope for every module below.
 #[macro_use]
 mod log;
+mod arch;
 mod panic;
+mod sync;
 mod time;
 
 use arch::x86_64::{
     boot::BootInfo,
-    cpu,
+    cpu, init,
     qemu::{self, QemuExit},
 };
 
@@ -62,6 +64,10 @@ fn kernel_main(info: BootInfo) -> ! {
         kwarn!("unknown log level `{level}` on the cmdline; using info");
     }
     kdebug!("debug logging enabled");
+
+    // SAFETY: the only call, on the boot CPU; Limine entered the kernel with
+    // interrupts disabled and nothing has enabled them.
+    unsafe { init::init_boot_cpu() };
 
     #[cfg(feature = "test-panic")]
     test_panic();

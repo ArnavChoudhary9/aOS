@@ -11,6 +11,28 @@ pub fn halt_forever() -> ! {
     }
 }
 
+/// Disable interrupts, returning whether they were enabled.
+pub fn disable_interrupts() -> bool {
+    let rflags: u64;
+    // SAFETY: saving RFLAGS and then clearing IF is always sound in ring 0.
+    // No `nomem`: this must stay a compiler barrier, so that accesses in a
+    // critical section cannot move above it.
+    unsafe { asm!("pushfq", "pop {}", "cli", out(reg) rflags) };
+    rflags & RFLAGS_IF != 0
+}
+
+/// Re-enable interrupts if `were_enabled` (from [`disable_interrupts`]).
+pub fn restore_interrupts(were_enabled: bool) {
+    if were_enabled {
+        // SAFETY: interrupts were on before the matching disable, so the
+        // kernel was prepared to take them. A compiler barrier, as above.
+        unsafe { asm!("sti", options(nostack)) };
+    }
+}
+
+/// RFLAGS interrupt-enable flag.
+const RFLAGS_IF: u64 = 1 << 9;
+
 /// Read the time-stamp counter.
 pub fn rdtsc() -> u64 {
     let lo: u32;

@@ -10,10 +10,11 @@ The near-term goal is a QEMU virtual machine that boots to a shell, runs C progr
 
 ## Current status
 
-**Latest phase: [0.3 — Kernel logging, panic, backtrace](docs/roadmap/phase-0.3-logging-panic-backtrace.md)** · Milestone M0 (It boots)
+**Latest phase: [0.4 — GDT, TSS, per-CPU](docs/roadmap/phase-0.4-gdt-tss-percpu.md)** · Milestone M0 (It boots)
 
 - **Boot:** the kernel boots under Limine at a random address on each boot (KASLR), and halts.
 - **Logging:** it logs to two serial ports. The console (your terminal) shows the boot line and any warnings; the full timestamped log goes to `target/aos-log.txt`.
+- **CPU setup:** the kernel installs its own segment table (GDT), task state segment with separate stacks for critical faults (TSS), and per-CPU data, and checks each one at boot.
 - **Panics:** a kernel panic prints its location and a backtrace, and `cargo xtask symbolize` turns that backtrace into function names and source lines.
 - **Debugging:** `cargo xtask gdb` attaches GDB with the kernel's symbols already loaded.
 - **Automated checks:** `cargo xtask gate --all` boots every test scenario and reports PASS or FAIL.
@@ -46,7 +47,7 @@ cargo xtask run
 
 The first run takes longer. It installs the pinned Rust toolchain (from `rust-toolchain.toml`) and downloads the Limine bootloader into `target/limine/`, checking its SHA-256.
 
-### What you should see (phase 0.3)
+### What you should see (phase 0.4)
 
 In your terminal (COM1, the console):
 
@@ -65,6 +66,9 @@ In `target/aos-log.txt` (COM2, the full log; watch it live with `tail -f target/
 [    11] INFO  kernel: slide=0x5b2ff000
 [    14] INFO  kernel: limine: rev=3 hhdm=yes memmap=yes modules=no framebuffer=yes rsdp=yes cmdline=""
 [    23] INFO  kernel: time: tsc ~1000 MHz (fallback guess, uncalibrated until phase 1.4)
+[    30] INFO  kernel: gdt: loaded cs=0x8 ss=0x10 tr=0x28 user_cs=0x23 user_ds=0x1b
+[    37] INFO  kernel: tss: loaded ist1=0xffffffff9a965190 ist2=0xffffffff9a969190 ist3=0xffffffff9a96d190
+[    46] INFO  kernel: percpu: cpu0 self=0xffffffff9a96daf0 ok
 ```
 
 The `[ms]` timestamps are approximate until phase 1.4 calibrates the clock. To see a panic with a symbolized backtrace, run `cargo xtask gate panic`.
@@ -86,6 +90,7 @@ kernel backtrace (symbolized):
   #7  0xffffffffc69bc746 kernel::kernel_main (kernel/src/main.rs:67)
   #8  0xffffffffc69bf001 kmain (kernel/src/arch/x86_64/boot.rs:91)
 gate panic: PASS (0.5s)
+gate percpu: PASS (0.5s)
 gate smoke: PASS (0.5s)
 ...
 check: all passed
