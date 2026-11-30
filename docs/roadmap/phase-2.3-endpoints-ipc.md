@@ -23,6 +23,7 @@ Synchronous message passing works. A client `call`s an endpoint and blocks. The 
 - Lengths above 512 bytes, or `ncaps > 4` → `BadArg`. Cap transfer failures (bad slot) fail the whole send atomically: no partial transfer.
 - The receiver's `recv_cap_slots` must name empty slots in its own table, or transferring caps fails with `BadArg`, checked before blocking.
 - Measure with `rdtsc` and log `ipc: 1000 round trips, avg <n> cycles`. Record the number in the explainer; there's no target yet.
+- **From 1.5:** `sched::wake` called with a lock held only records that a switch is due, and it happens at the next interrupt (up to 10 ms). Once IPC has released its locks, switch at once. For check-then-block, hold `sync::InterruptsOff` across both.
 
 ## Out of scope
 

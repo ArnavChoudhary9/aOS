@@ -150,3 +150,80 @@ pub fn route_pit(madt: &Madt) {
         route.gsi
     );
 }
+
+/// `test-sched`: the floating-point and SSE state one thread can see.
+#[cfg(feature = "test-sched")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(C)]
+pub struct FpState {
+    /// XMM0–XMM15, two words each.
+    pub xmm: [u64; 32],
+    pub mxcsr: u32,
+    pub x87_control: u16,
+}
+
+/// Put `state` in the registers. The kernel is built without floating point,
+/// so no compiled code touches them: they change only if a context switch
+/// fails to keep them per thread.
+#[cfg(feature = "test-sched")]
+pub fn load_fp(state: &FpState) {
+    // SAFETY: reads `state` into registers that this soft-float kernel never
+    // uses, with valid control words (reserved bits as `state` has them).
+    unsafe {
+        asm!(
+            concat!(
+                "movdqu xmm0, [{p} + 0]\n",
+                "movdqu xmm1, [{p} + 16]\n",
+                "movdqu xmm2, [{p} + 32]\n",
+                "movdqu xmm3, [{p} + 48]\n",
+                "movdqu xmm4, [{p} + 64]\n",
+                "movdqu xmm5, [{p} + 80]\n",
+                "movdqu xmm6, [{p} + 96]\n",
+                "movdqu xmm7, [{p} + 112]\n",
+                "movdqu xmm8, [{p} + 128]\n",
+                "movdqu xmm9, [{p} + 144]\n",
+                "movdqu xmm10, [{p} + 160]\n",
+                "movdqu xmm11, [{p} + 176]\n",
+                "movdqu xmm12, [{p} + 192]\n",
+                "movdqu xmm13, [{p} + 208]\n",
+                "movdqu xmm14, [{p} + 224]\n",
+                "movdqu xmm15, [{p} + 240]\n",
+            ),
+            "ldmxcsr [{p} + 256]",
+            "fldcw [{p} + 260]",
+            p = in(reg) state,
+            options(nostack, readonly),
+        )
+    };
+}
+
+/// What is in the registers now.
+#[cfg(feature = "test-sched")]
+pub fn read_fp() -> FpState {
+    let mut state = FpState {
+        xmm: [0; 32],
+        mxcsr: 0,
+        x87_control: 0,
+    };
+    // SAFETY: stores the registers into `state`, which has room for them at
+    // these offsets.
+    unsafe {
+        asm!(
+            concat!(
+                "movdqu [{p} + 0], xmm0\n", "movdqu [{p} + 16], xmm1\n",
+                "movdqu [{p} + 32], xmm2\n", "movdqu [{p} + 48], xmm3\n",
+                "movdqu [{p} + 64], xmm4\n", "movdqu [{p} + 80], xmm5\n",
+                "movdqu [{p} + 96], xmm6\n", "movdqu [{p} + 112], xmm7\n",
+                "movdqu [{p} + 128], xmm8\n", "movdqu [{p} + 144], xmm9\n",
+                "movdqu [{p} + 160], xmm10\n", "movdqu [{p} + 176], xmm11\n",
+                "movdqu [{p} + 192], xmm12\n", "movdqu [{p} + 208], xmm13\n",
+                "movdqu [{p} + 224], xmm14\n", "movdqu [{p} + 240], xmm15\n",
+            ),
+            "stmxcsr [{p} + 256]",
+            "fnstcw [{p} + 260]",
+            p = in(reg) &mut state,
+            options(nostack),
+        )
+    };
+    state
+}

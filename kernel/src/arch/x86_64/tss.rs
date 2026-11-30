@@ -102,6 +102,22 @@ impl CpuTss {
         ist[usize::from(index - 1)]
     }
 
+    /// Set the stack the CPU switches to when it enters the kernel from user
+    /// mode.
+    ///
+    /// # Safety
+    /// `top` must be the top of the running thread's kernel stack, or 0 for a
+    /// thread that never runs user code.
+    pub unsafe fn set_rsp0(&self, top: u64) {
+        // SAFETY: an unaligned write into the TSS, which the CPU reads only
+        // on a privilege change; the value is the caller's contract.
+        unsafe {
+            (&raw mut (*self.tss.get()).rsp)
+                .cast::<u64>()
+                .write_unaligned(top)
+        };
+    }
+
     /// Point IST slot `index` (1..=7) at a new stack. The CPU reads the slot
     /// each time it delivers such an interrupt.
     ///

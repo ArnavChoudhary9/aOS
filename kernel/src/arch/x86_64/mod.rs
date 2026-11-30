@@ -24,6 +24,7 @@ pub mod pit;
 pub mod poolmem;
 pub mod port;
 pub mod qemu;
+pub mod switch;
 #[cfg(any(
     feature = "test-pf",
     feature = "test-df",
@@ -31,7 +32,8 @@ pub mod qemu;
     feature = "test-wp",
     feature = "test-nx",
     feature = "test-stack-overflow",
-    feature = "test-timer"
+    feature = "test-timer",
+    feature = "test-sched"
 ))]
 pub mod testing;
 pub mod trap;

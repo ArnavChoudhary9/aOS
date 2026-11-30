@@ -21,6 +21,7 @@ Capabilities are real. Each process has a CapTable of slots. A slot holds `(obje
 - Cross-table links mean each table's lock is not enough. Use one global capability lock for now (single core, SMP-ready later) and document it.
 - **From 1.3:** `obj::destroy` removes an object at once; the reference count for the lifetime rule above is new here. `CapTable` (in `kernel/src/obj/types.rs`) holds only its `QuotaRef`; slot storage of a size chosen at creation doesn't fit a fixed slab slot and needs its own plan.
 - `obj_create` for Thread or AddrSpace returns the cap only. Configuration comes in 2.6.
+- **From 1.5, must fix before `obj_create(Thread)`:** `switch::prepare` takes a 16 KiB stack (plus tables) from the kernel pool with `kspace::new_stack`, which **panics** when the pool runs out, and no quota counts it. About 700 threads exhaust the smallest pool. Creating a thread must fail with an error, and its stack should be charged to the creator.
 
 ## Out of scope
 

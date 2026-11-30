@@ -123,6 +123,12 @@ pub extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
             frame.rip
         ),
     }
+    // A thread switch that is due happens here, leaving this thread's frame on
+    // its own stack until it resumes. Only if the interrupted code had
+    // interrupts on: otherwise (an `int` instruction) it may hold a lock.
+    if frame.rflags & cpu::RFLAGS_IF != 0 {
+        crate::sched::preempt_point();
+    }
 }
 
 static IN_EXCEPTION: AtomicBool = AtomicBool::new(false);

@@ -1,0 +1,325 @@
+//! The scheduler: preemptive, fixed priorities, round-robin within each.
+//!
+//! The highest-priority ready thread runs. Threads of equal priority take
+//! turns of [`TIMESLICE_TICKS`]. The code that booted the kernel is the
+//! **idle thread**, at priority 0, so there is always something to run.
+//!
+//! # Lock discipline
+//!
+//! - The scheduler lock may be taken before the kernel-object lock, never
+//!   after it: don't call in here from inside `obj::with`.
+//! - **No lock is held across a context switch.** The next thread would
+//!   inherit it, and deadlock the moment it asked for it. So a switch is
+//!   decided with the scheduler lock held, and made after releasing it.
+//!   [`switch::switch`] checks this.
+//! - Interrupts stay **off** from the decision to the switch. With one CPU
+//!   that is what keeps the decision true until it is carried out. (SMP will
+//!   need more.)
+//!
+//! # When preemption happens
+//!
+//! A timer tick or a wake-up only records that a switch is due. It happens on
+//! the way out of the interrupt ([`preempt_point`]), or, for a wake-up from
+//! thread code with interrupts on, before [`wake`] returns.
+
+use core::sync::atomic::Ordering;
+
+use aos_kcore::quota::CreateError;
+use aos_kcore::runqueue::RunQueue;
+use aos_kcore::slab::ObjRef;
+
+use crate::arch::x86_64::{cpu, percpu::percpu, switch};
+use crate::obj::{self, BlockReason, Thread, ThreadState};
+use crate::sync::{InterruptsOff, SpinLock};
+
+/// A turn is five 10 ms ticks.
+const TIMESLICE_TICKS: u8 = 5;
+/// Only the idle thread runs at this priority.
+const IDLE_PRIORITY: u8 = 0;
+
+/// Why the scheduler is being asked to pick a thread.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// The turn is over, or given up: equals may run.
+    Yield,
+    /// Something more important became ready.
+    Preempt,
+    /// The current thread has to wait.
+    Block(BlockReason),
+    /// The current thread is finished.
+    Exit,
+}
+
+struct Scheduler {
+    ready: RunQueue<{ obj::THREADS }>,
+    /// `None` until [`init`].
+    current: Option<ObjRef>,
+    idle: Option<ObjRef>,
+    /// A switch that is due.
+    pending: Option<Why>,
+    /// Threads that exist, including idle.
+    threads: usize,
+}
+
+static SCHEDULER: SpinLock<Scheduler> = SpinLock::new(Scheduler {
+    ready: RunQueue::new(),
+    current: None,
+    idle: None,
+    pending: None,
+    threads: 0,
+});
+
+/// Run `f` on a thread the scheduler knows to be alive.
+fn thread<R>(r: ObjRef, f: impl FnOnce(&mut Thread) -> R) -> R {
+    obj::with(r, f).expect("sched: a scheduled thread no longer exists")
+}
+
+impl Scheduler {
+    fn priority_of(&self, r: ObjRef) -> u8 {
+        thread(r, |t| t.priority)
+    }
+
+    fn make_ready(&mut self, r: ObjRef, at_front: bool) {
+        let priority = thread(r, |t| {
+            t.state = ThreadState::Ready;
+            t.priority
+        });
+        let queued = if at_front {
+            self.ready.push_front(r, priority)
+        } else {
+            self.ready.push_back(r, priority)
+        };
+        queued.expect("sched: a thread is queued twice");
+    }
+
+    /// Note that a switch is due. A finished turn also covers a preemption,
+    /// so it is not downgraded to one.
+    fn request(&mut self, why: Why) {
+        if self.pending != Some(Why::Yield) {
+            self.pending = Some(why);
+        }
+    }
+
+    /// Decide what runs next and update everyone's state. `Some` if the CPU
+    /// has to switch.
+    fn pick(&mut self, why: Why) -> Option<ObjRef> {
+        let current = self.current?;
+        self.pending = None;
+        let priority = self.priority_of(current);
+        let waiting = self.ready.highest();
+        let stays = match why {
+            Why::Yield => waiting.is_none_or(|p| p < priority),
+            Why::Preempt => waiting.is_none_or(|p| p <= priority),
+            Why::Block(_) | Why::Exit => false,
+        };
+        if stays {
+            if why == Why::Yield {
+                thread(current, |t| t.timeslice = TIMESLICE_TICKS);
+            }
+            return None;
+        }
+
+        match why {
+            Why::Yield => {
+                thread(current, |t| t.timeslice = TIMESLICE_TICKS);
+                self.make_ready(current, false);
+            }
+            // It keeps its place and the rest of its turn.
+            Why::Preempt => self.make_ready(current, true),
+            Why::Block(reason) => thread(current, |t| t.state = ThreadState::Blocked(reason)),
+            // Freeing the object while still running on its stack is safe:
+            // with interrupts off, nothing can reuse the slot before the
+            // switch, and the stack stays with the slot.
+            Why::Exit => {
+                obj::destroy::<Thread>(current).expect("sched: exiting twice");
+                self.threads -= 1;
+            }
+        }
+        let (next, _) = self
+            .ready
+            .pop_highest()
+            .expect("sched: the idle thread is always ready or running");
+        thread(next, |t| t.state = ThreadState::Running);
+        self.current = Some(next);
+        Some(next)
+    }
+}
+
+/// Pick and switch. Interrupts must be off.
+fn reschedule(why: Why) {
+    let next = SCHEDULER.lock().pick(why);
+    // The lock is released here, before the switch.
+    if let Some(next) = next {
+        percpu()
+            .current_thread
+            .store(next.to_bits(), Ordering::Relaxed);
+        switch::switch(next.index() as usize);
+    }
+}
+
+/// Make the running code the idle thread. Call once, after interrupts are
+/// set up.
+pub fn init() {
+    let idle = obj::create(
+        obj::kernel_quota(),
+        Thread::new("idle", IDLE_PRIORITY, ThreadState::Running, TIMESLICE_TICKS),
+    )
+    .expect("sched: no slot for the idle thread");
+    switch::init(obj::THREADS);
+    switch::adopt_current(idle.index() as usize);
+    {
+        let mut scheduler = SCHEDULER.lock();
+        scheduler.current = Some(idle);
+        scheduler.idle = Some(idle);
+        scheduler.threads = 1;
+    }
+    percpu()
+        .current_thread
+        .store(idle.to_bits(), Ordering::Relaxed);
+    kinfo!(
+        "sched: ready, {} ms turns; this is the idle thread",
+        u64::from(TIMESLICE_TICKS) * 1000 / crate::time::TICKS_PER_SECOND
+    );
+}
+
+/// Start a kernel thread running `entry(arg)`; it ends when `entry` returns.
+/// If its priority is higher than the caller's, and interrupts are on, it
+/// runs before this returns.
+///
+/// # Panics
+/// On priority 0, which belongs to the idle thread.
+#[cfg_attr(not(feature = "test-sched"), allow(dead_code))]
+pub fn spawn(
+    name: &'static str,
+    priority: u8,
+    entry: extern "C" fn(u64),
+    arg: u64,
+) -> Result<ObjRef, CreateError> {
+    assert!(priority > IDLE_PRIORITY, "priority 0 is the idle thread's");
+    let new = {
+        // Until it is queued, nobody else may see the new thread.
+        let _interrupts = InterruptsOff::new();
+        let new = obj::create(
+            obj::kernel_quota(),
+            Thread::new(name, priority, ThreadState::Ready, TIMESLICE_TICKS),
+        )?;
+        switch::prepare(new.index() as usize, entry, arg);
+        let mut scheduler = SCHEDULER.lock();
+        scheduler.make_ready(new, false);
+        scheduler.threads += 1;
+        let current = scheduler.current.expect("sched: spawn before init");
+        if priority > scheduler.priority_of(current) {
+            scheduler.request(Why::Preempt);
+        }
+        new
+    };
+    preempt_if_interruptible();
+    Ok(new)
+}
+
+/// Let another thread of the same or higher priority run.
+#[cfg_attr(not(feature = "test-sched"), allow(dead_code))]
+pub fn yield_now() {
+    let _interrupts = InterruptsOff::new();
+    reschedule(Why::Yield);
+}
+
+/// Wait until [`wake`] is called for this thread.
+///
+/// To avoid missing a wake-up that arrives between checking a condition and
+/// blocking, hold an [`InterruptsOff`] across both.
+///
+/// # Panics
+/// If the idle thread calls it, or a lock is held.
+#[cfg_attr(not(feature = "test-sched"), allow(dead_code))]
+pub fn block(reason: BlockReason) {
+    let _interrupts = InterruptsOff::new();
+    {
+        let scheduler = SCHEDULER.lock();
+        assert!(
+            scheduler.current != scheduler.idle,
+            "the idle thread can't block"
+        );
+    }
+    reschedule(Why::Block(reason));
+}
+
+/// Make a blocked thread ready. `false` if `target` isn't blocked, or no
+/// longer exists.
+#[cfg_attr(not(feature = "test-sched"), allow(dead_code))]
+pub fn wake(target: ObjRef) -> bool {
+    let woken = {
+        let mut scheduler = SCHEDULER.lock();
+        let blocked = obj::with(target, |t: &mut Thread| {
+            matches!(t.state, ThreadState::Blocked(_)).then_some(t.priority)
+        })
+        .flatten();
+        if let Some(priority) = blocked {
+            thread(target, |t| t.timeslice = TIMESLICE_TICKS);
+            scheduler.make_ready(target, false);
+            let current = scheduler.current.expect("sched: wake before init");
+            if priority > scheduler.priority_of(current) {
+                scheduler.request(Why::Preempt);
+            }
+        }
+        blocked.is_some()
+    };
+    preempt_if_interruptible();
+    woken
+}
+
+/// How many threads exist, the idle thread included.
+#[cfg(feature = "test-sched")]
+pub fn thread_count() -> usize {
+    SCHEDULER.lock().threads
+}
+
+/// If thread code has interrupts on (so it holds no lock), switch now rather
+/// than at the next interrupt.
+fn preempt_if_interruptible() {
+    if cpu::interrupts_enabled() {
+        let _interrupts = InterruptsOff::new();
+        preempt_point();
+    }
+}
+
+/// Carry out a switch that is due. Called with interrupts off, on the way out
+/// of an interrupt that arrived while they were on, so no lock is held.
+pub fn preempt_point() {
+    let due = SCHEDULER.lock().pending.take();
+    if let Some(why) = due {
+        reschedule(why);
+    }
+}
+
+/// The timer's part: count down the current thread's turn.
+pub fn on_tick() {
+    let mut scheduler = SCHEDULER.lock();
+    let Some(current) = scheduler.current else {
+        return;
+    };
+    // The idle thread has no turns: anything ready preempts it.
+    if Some(current) == scheduler.idle {
+        return;
+    }
+    let over = thread(current, |t| {
+        t.timeslice = t.timeslice.saturating_sub(1);
+        t.timeslice == 0
+    });
+    if over {
+        scheduler.request(Why::Yield);
+    }
+}
+
+/// The first Rust code of every spawned thread.
+pub fn run_thread(entry: extern "C" fn(u64), arg: u64) -> ! {
+    entry(arg);
+    exit()
+}
+
+/// End the current thread.
+pub fn exit() -> ! {
+    let _interrupts = InterruptsOff::new();
+    reschedule(Why::Exit);
+    unreachable!("an exited thread ran again");
+}

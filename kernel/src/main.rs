@@ -20,6 +20,9 @@ extern crate alloc;
 mod mem;
 mod obj;
 mod panic;
+mod sched;
+#[cfg(feature = "test-sched")]
+mod sched_test;
 mod sync;
 mod time;
 
@@ -121,6 +124,7 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
     // Two ticks: they arrive, and the first one was acknowledged.
     time::wait_ticks(2, 1_000_000_000);
     kinfo!("timer: ticking every 10 ms, interrupts on");
+    sched::init();
 
     #[cfg(feature = "test-panic")]
     test_panic();
@@ -149,6 +153,9 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
         arch::x86_64::testing::route_pit(&madt);
     }
 
+    #[cfg(feature = "test-sched")]
+    sched_test::run();
+
     // Under the gate harness (`cargo xtask gate`), end QEMU with a status
     // instead of halting forever.
     if info.cmdline.split_whitespace().any(|word| word == "gate") {
@@ -156,7 +163,8 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
         qemu::exit(QemuExit::Success);
     }
 
-    // Nothing left to do: sleep, waking for each tick.
+    // This is the idle thread: it runs when nothing else can. An interrupt
+    // that makes a thread ready switches to it on the way out.
     loop {
         cpu::wait_for_interrupt();
     }
