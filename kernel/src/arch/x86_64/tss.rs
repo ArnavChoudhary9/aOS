@@ -42,8 +42,8 @@ const _: () = {
     assert!(offset_of!(Tss, iopb_offset) == 102);
 };
 
-// TODO(phase 1.2): put an unmapped guard page below each IST stack. Until the
-// kernel owns its page tables, overflowing one silently corrupts memory.
+// The early IST stacks, used until the kernel has its own page tables. Then
+// they are replaced by stacks with guard pages (`CpuTss::set_ist`).
 #[repr(C, align(16))]
 struct Stack(UnsafeCell<[u8; IST_STACK_SIZE]>);
 
@@ -93,12 +93,31 @@ impl CpuTss {
             &*tss
         }
     }
-}
 
-impl Tss {
-    /// The stack top for IST index `index` (1..=7).
+    /// The stack top in IST slot `index` (1..=7).
     pub fn ist(&self, index: u8) -> u64 {
-        let ist = self.ist;
+        // SAFETY: reads one slot through a raw pointer, forming no reference
+        // to the TSS.
+        let ist = unsafe { (&raw const (*self.tss.get()).ist).read_unaligned() };
         ist[usize::from(index - 1)]
+    }
+
+    /// Point IST slot `index` (1..=7) at a new stack. The CPU reads the slot
+    /// each time it delivers such an interrupt.
+    ///
+    /// # Safety
+    /// `top` must be the top of a mapped stack used for nothing else, and no
+    /// interrupt using this slot may be in progress.
+    pub unsafe fn set_ist(&self, index: u8, top: u64) {
+        let slot = usize::from(index - 1);
+        assert!(slot < 7);
+        // SAFETY: an in-bounds, unaligned write into the TSS; the effect on
+        // interrupt delivery is the caller's contract.
+        unsafe {
+            (&raw mut (*self.tss.get()).ist)
+                .cast::<u64>()
+                .add(slot)
+                .write_unaligned(top)
+        };
     }
 }

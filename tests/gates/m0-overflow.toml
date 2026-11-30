@@ -1,0 +1,23 @@
+# Phase 1.2: a real kernel stack overflow hits the guard page, and the
+# resulting double fault is reported from its own stack.
+name = "m0-overflow"
+expect_exit = "failure"
+timeout = "20s"
+
+[kernel]
+features = ["test-stack-overflow"]
+
+[[expect]]
+re = 'ERROR kernel: EXCEPTION #DF \(8\) double fault: err=0x0$'
+
+[[expect]]
+re = 'ERROR kernel: last page fault: cr2=0xffffc000[0-9a-f]{8} \(kernel stack guard page: stack overflow\)$'
+
+[[expect]]
+re = 'ERROR kernel: handler stack: frame=0xffffc000[0-9a-f]{8} on ist1$'
+
+[[expect]]
+re = 'ERROR kernel: bt: end \(\d+ frames\)$'
+
+[[reject]]
+re = 'nested exception|PANIC|NOT on ist1|boot finished'

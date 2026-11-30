@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod directmap;
 pub mod frame;
 pub mod memmap;
 

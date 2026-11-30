@@ -9,7 +9,7 @@ use core::mem::{offset_of, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::qemu::{self, QemuExit};
-use super::{backtrace, cpu, idt, init, tss};
+use super::{backtrace, cpu, idt, init, kspace, tss};
 use crate::log;
 
 /// The CPU state at the moment of the trap, as it sits on the stack. Field
@@ -195,9 +195,16 @@ fn fatal_exception(frame: &TrapFrame) -> ! {
     );
     if vector == u64::from(idt::DOUBLE_FAULT) {
         // Prove the CPU switched stacks: where is this frame?
-        let top = init::boot_tss().ist(tss::IST_DOUBLE_FAULT);
+        let top = init::ist_stack_top(tss::IST_DOUBLE_FAULT);
         let address = core::ptr::from_ref(frame) as u64;
         let on_ist1 = address >= top - tss::IST_STACK_SIZE as u64 && address < top;
+        // A stack overflow shows up here: the page fault it caused set CR2.
+        let guard = if kspace::is_stack_guard(cr2) {
+            " (kernel stack guard page: stack overflow)"
+        } else {
+            ""
+        };
+        emit!("last page fault: cr2={cr2:#x}{guard}");
         emit!(
             "handler stack: frame={address:#x} {}",
             if on_ist1 { "on ist1" } else { "NOT on ist1" }

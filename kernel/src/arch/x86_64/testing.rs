@@ -59,3 +59,37 @@ pub fn interrupt_returns() -> bool {
     .zip(1u64..)
     .all(|(&value, k)| value == PATTERN * k)
 }
+
+/// `test-wp`: write to kernel code. The byte written is the one already
+/// there, so a missing protection would go unnoticed here and fail the gate.
+#[cfg(feature = "test-wp")]
+#[inline(never)]
+pub fn write_to_text() {
+    let target = write_to_text as extern "Rust" fn() as usize;
+    // SAFETY: intentionally faulting; even if the write succeeded it would
+    // leave the code unchanged.
+    unsafe {
+        asm!("mov {byte}, [{target}]", "mov [{target}], {byte}",
+             target = in(reg) target, byte = out(reg_byte) _, options(nostack))
+    };
+}
+
+/// `test-nx`: jump into data. The data is a `ret` instruction, so without
+/// no-execute this would simply return and fail the gate.
+#[cfg(feature = "test-nx")]
+#[inline(never)]
+pub fn execute_data() {
+    static RET: u8 = 0xC3;
+    // SAFETY: intentionally faulting; if it executed, `ret` returns at once.
+    unsafe { asm!("call {}", in(reg) &raw const RET) };
+}
+
+/// `test-stack-overflow`: recurse until the stack reaches its guard page.
+#[cfg(feature = "test-stack-overflow")]
+#[inline(never)]
+#[allow(unconditional_recursion)]
+pub fn overflow_stack(depth: u64) -> u64 {
+    let local = core::hint::black_box([depth; 32]);
+    // Using `local` after the call keeps this from becoming a loop.
+    overflow_stack(depth + 1) + core::hint::black_box(local)[0]
+}

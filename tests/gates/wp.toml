@@ -1,0 +1,20 @@
+# Phase 1.2: the kernel runs on its own page tables, and writing to its own
+# code faults.
+name = "wp"
+expect_exit = "failure"
+timeout = "20s"
+
+[kernel]
+features = ["test-wp"]
+
+[[expect]]
+re = 'INFO  kernel: paging: kernel mapped text=RX rodata=R data=RW\+NX$'
+
+[[expect]]
+re = 'INFO  kernel: paging: selftest ok$'
+
+[[expect]]
+re = 'ERROR kernel: EXCEPTION #PF \(14\) page fault: err=0x3 \[protection write kernel\] cr2=0xffffffff[0-9a-f]{8}$'
+
+[[reject]]
+re = 'nested exception|PANIC|boot finished'

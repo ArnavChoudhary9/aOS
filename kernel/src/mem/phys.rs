@@ -2,9 +2,10 @@
 
 use aos_kcore::FRAME_SIZE;
 use aos_kcore::frame::BitmapAllocator;
+use aos_kcore::memmap::PhysRange;
 
-use super::FREE_RAM;
-use crate::arch::x86_64::physmem::{self, BootMemory};
+use super::{BOOTLOADER_RAM, FREE_RAM};
+use crate::arch::x86_64::physmem::{self, BootMemory, MemoryMap};
 use crate::sync::SpinLock;
 
 struct Pool {
@@ -14,15 +15,25 @@ struct Pool {
 
 static POOL: SpinLock<Option<Pool>> = SpinLock::new(None);
 
-/// Log the memory map, reserve the kernel pool and record free RAM.
-pub fn init() {
-    let BootMemory { plan, pool_bitmap } = match physmem::boot_memory() {
+/// Log the memory map, reserve the kernel pool and record free RAM. Returns
+/// the kernel's copy of the map.
+pub fn init() -> MemoryMap {
+    let BootMemory {
+        map,
+        plan,
+        pool_bitmap,
+    } = match physmem::boot_memory() {
         Ok(memory) => memory,
         Err(e) => panic!("cannot set up physical memory: {e:?}"),
     };
 
     let mut ram = 0;
-    for e in physmem::memory_map() {
+    for e in map.entries() {
+        if e.bootloader
+            && let Some(part) = PhysRange::usable_part(e.base, e.len)
+        {
+            BOOTLOADER_RAM.lock().push(part);
+        }
         kinfo!(
             "mem: map {:#012x}..{:#012x} {:>8} KiB {}",
             e.base,
@@ -76,6 +87,7 @@ pub fn init() {
     for r in free_ram.ranges() {
         kdebug!("mem: free ram {:#x}..{:#x}", r.base, r.end());
     }
+    map
 }
 
 fn with_pool<T>(f: impl FnOnce(&mut Pool) -> T) -> T {

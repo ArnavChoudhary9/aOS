@@ -24,6 +24,16 @@ pub fn hhdm_offset() -> u64 {
     HHDM_OFFSET.load(Ordering::Relaxed)
 }
 
+/// How the kernel's direct map should cover a region.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DirectMap {
+    /// Not RAM the kernel may touch: left unmapped.
+    None,
+    ReadWrite,
+    /// The kernel image: it must only be writable through its own mapping.
+    ReadOnly,
+}
+
 /// One line of the memory map.
 #[derive(Clone, Copy)]
 pub struct MapEntry {
@@ -33,6 +43,9 @@ pub struct MapEntry {
     pub usable: bool,
     /// Backed by RAM (as opposed to reserved or device address space).
     pub ram: bool,
+    /// Used by the bootloader until the kernel stops needing its data.
+    pub bootloader: bool,
+    pub direct_map: DirectMap,
 }
 
 impl From<&&Entry> for MapEntry {
@@ -48,17 +61,52 @@ impl From<&&Entry> for MapEntry {
             EntryType::FRAMEBUFFER => ("framebuffer", false),
             _ => ("unknown", false),
         };
+        let direct_map = match entry.entry_type {
+            EntryType::BAD_MEMORY => DirectMap::None,
+            EntryType::EXECUTABLE_AND_MODULES => DirectMap::ReadOnly,
+            _ if ram => DirectMap::ReadWrite,
+            _ => DirectMap::None,
+        };
         MapEntry {
             base: entry.base,
             len: entry.length,
             kind,
             usable: entry.entry_type == EntryType::USABLE,
             ram,
+            bootloader: entry.entry_type == EntryType::BOOTLOADER_RECLAIMABLE,
+            direct_map,
         }
     }
 }
 
+const MAX_MAP_ENTRIES: usize = 128;
+
+/// The kernel's own copy of the memory map. The bootloader's lives in memory
+/// the kernel reclaims.
+#[derive(Clone, Copy)]
+pub struct MemoryMap {
+    entries: [MapEntry; MAX_MAP_ENTRIES],
+    len: usize,
+}
+
+impl MemoryMap {
+    const EMPTY: MapEntry = MapEntry {
+        base: 0,
+        len: 0,
+        kind: "",
+        usable: false,
+        ram: false,
+        bootloader: false,
+        direct_map: DirectMap::None,
+    };
+
+    pub fn entries(&self) -> &[MapEntry] {
+        &self.entries[..self.len]
+    }
+}
+
 pub struct BootMemory {
+    pub map: MemoryMap,
     pub plan: Plan,
     /// Storage for the pool's frame bitmap: the first bytes of the pool.
     pub pool_bitmap: &'static mut [u64],
@@ -68,14 +116,9 @@ pub struct BootMemory {
 pub enum BootMemoryError {
     NoMemoryMap,
     NoHhdm,
+    MemoryMapTooLong,
     // Read only through `Debug`, in the panic message.
     Plan(#[allow(dead_code)] PlanError),
-}
-
-/// The memory map. Empty if Limine did not provide one.
-pub fn memory_map() -> impl Iterator<Item = MapEntry> + Clone {
-    let entries: &[&Entry] = MEMMAP.get_response().map_or(&[], |r| r.entries());
-    entries.iter().map(MapEntry::from)
 }
 
 /// Plan the use of physical memory and hand out the pool bitmap. It reads
@@ -93,11 +136,24 @@ pub fn boot_memory() -> Result<BootMemory, BootMemoryError> {
 
     let hhdm = HHDM.get_response().ok_or(BootMemoryError::NoHhdm)?;
     HHDM_OFFSET.store(hhdm.offset(), Ordering::Relaxed);
-    if MEMMAP.get_response().is_none() {
-        return Err(BootMemoryError::NoMemoryMap);
+    let response = MEMMAP.get_response().ok_or(BootMemoryError::NoMemoryMap)?;
+    let entries = response.entries();
+    if entries.len() > MAX_MAP_ENTRIES {
+        return Err(BootMemoryError::MemoryMapTooLong);
+    }
+    let mut map = MemoryMap {
+        entries: [MemoryMap::EMPTY; MAX_MAP_ENTRIES],
+        len: entries.len(),
+    };
+    for (slot, entry) in map.entries.iter_mut().zip(entries) {
+        *slot = MapEntry::from(entry);
     }
 
-    let usable = memory_map().filter(|e| e.usable).map(|e| (e.base, e.len));
+    let usable = map
+        .entries()
+        .iter()
+        .filter(|e| e.usable)
+        .map(|e| (e.base, e.len));
     let plan = memmap::plan(usable).map_err(BootMemoryError::Plan)?;
 
     let words = words_for((plan.pool.len / FRAME_SIZE) as usize);
@@ -109,5 +165,9 @@ pub fn boot_memory() -> Result<BootMemory, BootMemoryError> {
     // allocator built on it reserves these frames.
     let pool_bitmap =
         unsafe { core::slice::from_raw_parts_mut(phys_to_virt(plan.pool.base) as *mut u64, words) };
-    Ok(BootMemory { plan, pool_bitmap })
+    Ok(BootMemory {
+        map,
+        plan,
+        pool_bitmap,
+    })
 }

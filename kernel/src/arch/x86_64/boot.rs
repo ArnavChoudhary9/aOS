@@ -4,6 +4,8 @@
 //! markers, fills in their responses, then jumps to [`kmain`] in 64-bit long
 //! mode with interrupts disabled and its own page tables and stack.
 
+use core::cell::UnsafeCell;
+
 use limine::BaseRevision;
 use limine::request::{
     ExecutableAddressRequest, ExecutableCmdlineRequest, FramebufferRequest, HhdmRequest,
@@ -21,6 +23,8 @@ static BASE_REVISION: BaseRevision = BaseRevision::with_revision(3);
 
 #[used]
 #[unsafe(link_section = ".requests")]
+/// Responses (here and below) live in bootloader memory: read them only
+/// before it is reclaimed.
 pub(super) static HHDM: HhdmRequest = HhdmRequest::new();
 
 #[used]
@@ -51,7 +55,32 @@ static CMDLINE: ExecutableCmdlineRequest = ExecutableCmdlineRequest::new();
 #[unsafe(link_section = ".requests_end_marker")]
 static REQUESTS_END: RequestsEndMarker = RequestsEndMarker::new();
 
-/// What the kernel learned from Limine, copied out of the responses.
+const CMDLINE_MAX: usize = 256;
+
+struct CmdlineCopy(UnsafeCell<[u8; CMDLINE_MAX]>);
+
+// SAFETY: written once by `copy_cmdline`, from `kmain`, before any other
+// access.
+unsafe impl Sync for CmdlineCopy {}
+
+static CMDLINE_COPY: CmdlineCopy = CmdlineCopy(UnsafeCell::new([0; CMDLINE_MAX]));
+
+/// Copy the command line into the kernel image, cut at a character boundary
+/// if it is too long. Called once, by `kmain`.
+fn copy_cmdline(from: &str) -> &'static str {
+    let mut len = from.len().min(CMDLINE_MAX);
+    while !from.is_char_boundary(len) {
+        len -= 1;
+    }
+    // SAFETY: the only access so far: `kmain` runs once, on one CPU.
+    let buffer = unsafe { &mut *CMDLINE_COPY.0.get() };
+    buffer[..len].copy_from_slice(&from.as_bytes()[..len]);
+    core::str::from_utf8(&buffer[..len]).unwrap_or("")
+}
+
+/// What the kernel learned from Limine, **copied** out of the responses: the
+/// kernel reclaims the memory they live in, so nothing may point into it.
+#[derive(Clone, Copy)]
 pub struct BootInfo {
     pub base_revision_supported: bool,
     pub loaded_revision: u64,
@@ -82,10 +111,12 @@ extern "C" fn kmain() -> ! {
         has_modules: MODULES.get_response().is_some(),
         has_framebuffer: FRAMEBUFFER.get_response().is_some(),
         has_rsdp: RSDP.get_response().is_some(),
-        cmdline: CMDLINE
-            .get_response()
-            .and_then(|r| r.cmdline().to_str().ok())
-            .unwrap_or(""),
+        cmdline: copy_cmdline(
+            CMDLINE
+                .get_response()
+                .and_then(|r| r.cmdline().to_str().ok())
+                .unwrap_or(""),
+        ),
     };
 
     crate::kernel_main(info)

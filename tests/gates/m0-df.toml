@@ -14,7 +14,7 @@ re = 'ERROR kernel: EXCEPTION #DF \(8\) double fault: err=0x0$'
 re = 'ERROR kernel: rsp=0x00000000dead0000 ss=0x10$'
 
 [[expect]]
-re = 'ERROR kernel: handler stack: frame=0xffffffff[0-9a-f]{8} on ist1$'
+re = 'ERROR kernel: handler stack: frame=0xffffc000[0-9a-f]{8} on ist1$'
 
 [[expect]]
 re = 'ERROR kernel: bt: end \(\d+ frames\)$'

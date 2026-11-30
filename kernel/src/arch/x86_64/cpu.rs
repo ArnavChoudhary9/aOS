@@ -38,6 +38,31 @@ pub fn read_cr2() -> u64 {
     value
 }
 
+macro_rules! control_register {
+    ($read:ident, $write:ident, $name:literal) => {
+        pub fn $read() -> u64 {
+            let value: u64;
+            // SAFETY: reading a control register in ring 0 has no side effects.
+            unsafe {
+                asm!(concat!("mov {}, ", $name), out(reg) value,
+                     options(nomem, nostack, preserves_flags))
+            };
+            value
+        }
+
+        /// # Safety
+        /// Control registers change how the CPU treats memory; the new value
+        /// must keep the running kernel valid.
+        pub unsafe fn $write(value: u64) {
+            // SAFETY: the caller's contract. A compiler barrier (no `nomem`).
+            unsafe { asm!(concat!("mov ", $name, ", {}"), in(reg) value, options(nostack)) };
+        }
+    };
+}
+
+control_register!(read_cr0, write_cr0, "cr0");
+control_register!(read_cr4, write_cr4, "cr4");
+
 /// RFLAGS interrupt-enable flag.
 const RFLAGS_IF: u64 = 1 << 9;
 

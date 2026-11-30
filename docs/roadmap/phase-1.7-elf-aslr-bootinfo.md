@@ -21,6 +21,7 @@ The kernel loads the first real user program, rootsrv, as an ELF from a Limine m
 
 ## Technical notes
 
+- **From 1.2:** the kernel reclaims bootloader memory early in boot, so copy the module list and framebuffer description into `BootInfo` in `kmain`. Never read a Limine response later. (Module *contents* are in `kernel-and-modules` memory, which stays, and is read-only in the direct map.)
 - Rust userspace: `x86_64-unknown-none` with `relocation-model=pie` produces static-PIE. Link with `-static-pie` (rust-lld) and a small user linker script `libs/libaos/user.ld` that sets the base to 0 and aligns segments to 4 KiB.
 - Segment permissions follow `p_flags`: R → present+NX, W → writable, X → clear NX. A segment that is both W and X is allowed for now (W^X is a stretch goal), but log a warning.
 - The bss part of a segment (`p_memsz > p_filesz`) must be zero-filled.

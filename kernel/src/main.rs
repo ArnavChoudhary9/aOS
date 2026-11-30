@@ -15,6 +15,8 @@
 mod log;
 #[allow(unsafe_code)]
 mod arch;
+extern crate alloc;
+
 mod mem;
 mod panic;
 mod sync;
@@ -22,9 +24,18 @@ mod time;
 
 use arch::x86_64::{
     boot::BootInfo,
-    cpu, init,
+    cpu, init, kspace,
     qemu::{self, QemuExit},
 };
+use sync::SpinLock;
+
+/// What the second stage of boot needs from the first, which runs on a stack
+/// it abandons.
+static BOOT_INFO: SpinLock<Option<BootInfo>> = SpinLock::new(None);
+
+/// Kernel stack sizes, in 4 KiB pages.
+const BOOT_STACK_PAGES: u64 = 16;
+const IST_STACK_PAGES: u64 = 4;
 
 /// The address `kernel/linker.ld` links the kernel at. The KASLR slide is
 /// the difference between where Limine put it and this.
@@ -32,8 +43,6 @@ const LINK_BASE: u64 = 0xffff_ffff_8000_0000;
 
 /// Architecture-independent kernel entry, called by `kmain` once the boot
 /// protocol has been read.
-// `test-df` never returns, so what follows it is knowingly unreachable.
-#[cfg_attr(feature = "test-df", allow(unreachable_code))]
 fn kernel_main(info: BootInfo) -> ! {
     let (tsc_khz, tsc_source) = time::init();
     let bad_level = log::init(info.cmdline);
@@ -72,8 +81,36 @@ fn kernel_main(info: BootInfo) -> ! {
     kdebug!("debug logging enabled");
 
     init::init_boot_cpu();
-    mem::phys::init();
+    let map = mem::phys::init();
     mem::phys::selftest();
+
+    // From here on the kernel runs on its own page tables...
+    kspace::init(&map, info.virtual_base, info.physical_base);
+    init::use_guarded_ist_stacks(core::array::from_fn(|_| kspace::new_stack(IST_STACK_PAGES)));
+    // ...and then on its own stack.
+    let stack = kspace::new_stack(BOOT_STACK_PAGES);
+    kspace::selftest(&stack);
+    kinfo!(
+        "stack: boot stack {:#x}..{:#x}, guard page below",
+        stack.bottom(),
+        stack.top()
+    );
+    *BOOT_INFO.lock() = Some(info);
+    kspace::run_on_stack(stack, kernel_main_on_own_stack)
+}
+
+/// The rest of boot. Nothing of the bootloader's is in use any more.
+// The fault tests never return, so what follows them is knowingly
+// unreachable.
+#[cfg_attr(
+    any(feature = "test-df", feature = "test-stack-overflow"),
+    allow(unreachable_code, unused_variables)
+)]
+extern "C" fn kernel_main_on_own_stack() -> ! {
+    let info = BOOT_INFO.lock().expect("saved by kernel_main");
+    mem::reclaim_bootloader_memory();
+    mem::heap::init();
+    mem::heap::test_heap();
 
     #[cfg(feature = "test-panic")]
     test_panic();
@@ -81,6 +118,12 @@ fn kernel_main(info: BootInfo) -> ! {
     arch::x86_64::testing::page_fault();
     #[cfg(feature = "test-df")]
     arch::x86_64::testing::double_fault();
+    #[cfg(feature = "test-wp")]
+    arch::x86_64::testing::write_to_text();
+    #[cfg(feature = "test-nx")]
+    arch::x86_64::testing::execute_data();
+    #[cfg(feature = "test-stack-overflow")]
+    kinfo!("overflowed to {}", arch::x86_64::testing::overflow_stack(0));
     #[cfg(feature = "test-int")]
     {
         assert!(

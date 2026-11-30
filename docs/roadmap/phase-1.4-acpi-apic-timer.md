@@ -18,6 +18,7 @@ Interrupts are live. The legacy PIC is disabled, the LAPIC and IOAPIC are config
 
 ## Technical notes
 
+- **From 1.2:** the direct map covers only RAM. On q35 the RSDP (in the BIOS area) and possibly the ACPI tables sit in "reserved" regions, so map what the parser reads explicitly (read-only, NX) instead of assuming it is reachable. Copy the RSDP address into `BootInfo` in `kmain`: Limine's responses are reclaimed during boot. MMIO needs uncached mappings of its own.
 - IRQ vectors use the same asm stub scheme as exceptions (0.5). Extend the macro to vectors 32–255, with a dummy error code.
 - Under KVM with `-cpu host` the TSC is usually invariant. Under TCG it is not reliable for timing gates, so give timing assertions wide margins.
 - Enable interrupts (`sti`) only after the IDT, LAPIC and timer are fully configured.

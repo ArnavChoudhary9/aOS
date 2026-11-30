@@ -1,19 +1,37 @@
 //! Bringing up this CPU's tables, in the one order that works.
 
-use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 
+use super::kspace::KernelStack;
 use super::{cpu, gdt, idt, msr, percpu, tss};
 
 static GDT: gdt::Gdt = gdt::Gdt::new();
 static TSS: tss::CpuTss = tss::CpuTss::new();
-/// The loaded TSS, published for the double-fault dump.
-static LOADED_TSS: AtomicPtr<tss::Tss> = AtomicPtr::new(core::ptr::null_mut());
 
-/// The boot CPU's TSS. Panics before [`init_boot_cpu`].
-pub fn boot_tss() -> &'static tss::Tss {
-    // SAFETY: the pointer is null or was made from a `&'static Tss`.
-    let tss = unsafe { LOADED_TSS.load(Ordering::Relaxed).as_ref() };
-    tss.expect("TSS not loaded yet")
+/// The top of the boot CPU's IST stack `index`, for the double-fault dump.
+pub fn ist_stack_top(index: u8) -> u64 {
+    TSS.ist(index)
+}
+
+/// Move the double-fault, NMI and machine-check stacks onto stacks that have
+/// guard pages.
+pub fn use_guarded_ist_stacks(stacks: [KernelStack; 3]) {
+    let slots = [tss::IST_DOUBLE_FAULT, tss::IST_NMI, tss::IST_MACHINE_CHECK];
+    for (slot, stack) in slots.into_iter().zip(stacks) {
+        // SAFETY: a `KernelStack` is a fresh mapped stack, consumed here so
+        // nothing else can use it. We are not inside an exception handler.
+        unsafe { TSS.set_ist(slot, stack.top()) };
+    }
+    log_ist("tss: guarded ist stacks");
+}
+
+fn log_ist(what: &str) {
+    kinfo!(
+        "{what} ist1={:#x} ist2={:#x} ist3={:#x}",
+        TSS.ist(tss::IST_DOUBLE_FAULT),
+        TSS.ist(tss::IST_NMI),
+        TSS.ist(tss::IST_MACHINE_CHECK)
+    );
 }
 
 /// Load the GDT, TSS, per-CPU data and IDT for the boot CPU, logging and
@@ -37,7 +55,6 @@ pub fn init_boot_cpu() {
     // SAFETY: single call on the only CPU, interrupts disabled; `GDT` and
     // `TSS` are used by nothing else.
     unsafe { gdt::load(&GDT, tss) };
-    LOADED_TSS.store(core::ptr::from_ref(tss).cast_mut(), Ordering::Relaxed);
 
     let (cs, ss, tr) = gdt::selectors();
     assert_eq!(
@@ -50,12 +67,7 @@ pub fn init_boot_cpu() {
         gdt::USER_CS,
         gdt::USER_DS
     );
-    kinfo!(
-        "tss: loaded ist1={:#x} ist2={:#x} ist3={:#x}",
-        tss.ist(tss::IST_DOUBLE_FAULT),
-        tss.ist(tss::IST_NMI),
-        tss.ist(tss::IST_MACHINE_CHECK)
-    );
+    log_ist("tss: loaded");
 
     // SAFETY: single call for CPU 0, after `gdt::load`.
     unsafe { percpu::init(0) };
