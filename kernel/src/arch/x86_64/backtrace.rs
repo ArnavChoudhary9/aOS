@@ -31,10 +31,18 @@ unsafe extern "C" {
 /// Addresses are reported minus one so they symbolize to the `call`
 /// instruction rather than whatever follows it.
 #[inline(never)]
-pub fn walk(mut f: impl FnMut(usize, u64)) -> usize {
+pub fn walk(f: impl FnMut(usize, u64)) -> usize {
+    walk_from(cpu::frame_pointer(), f)
+}
+
+/// Like [`walk`], starting at the frame pointer `first`: the caller's own, or
+/// one saved in a trap frame.
+///
+/// A corrupt `first` that passes the checks but points at unmapped memory
+/// faults here; the exception handler detects that nesting and stops.
+pub fn walk_from(first: u64, mut f: impl FnMut(usize, u64)) -> usize {
     let text_start = &raw const __text_start as u64;
     let text_end = &raw const __text_end as u64;
-    let first = cpu::frame_pointer();
     let mut rbp = first;
     let mut count = 0;
 
@@ -48,9 +56,10 @@ pub fn walk(mut f: impl FnMut(usize, u64)) -> usize {
             break;
         }
         // SAFETY: `rbp` is 8-aligned, in the higher half and within 1 MiB
-        // above a frame pointer we are currently running on, so it points
-        // into the mapped boot stack. Reads are volatile because the
-        // compiler cannot know this memory is a stack frame.
+        // above `first`, a live or interrupted frame pointer, so it points
+        // into a mapped kernel stack (see `walk_from` for corrupt input).
+        // Reads are volatile because the compiler cannot know this memory is
+        // a stack frame.
         let (next, ret) = unsafe {
             (
                 core::ptr::read_volatile(rbp as *const u64),

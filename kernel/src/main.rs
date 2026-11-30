@@ -28,6 +28,8 @@ const LINK_BASE: u64 = 0xffff_ffff_8000_0000;
 
 /// Architecture-independent kernel entry, called by `kmain` once the boot
 /// protocol has been read.
+// `test-df` never returns, so what follows it is knowingly unreachable.
+#[cfg_attr(feature = "test-df", allow(unreachable_code))]
 fn kernel_main(info: BootInfo) -> ! {
     let (tsc_khz, tsc_source) = time::init();
     let bad_level = log::init(info.cmdline);
@@ -71,6 +73,18 @@ fn kernel_main(info: BootInfo) -> ! {
 
     #[cfg(feature = "test-panic")]
     test_panic();
+    #[cfg(feature = "test-pf")]
+    arch::x86_64::testing::page_fault();
+    #[cfg(feature = "test-df")]
+    arch::x86_64::testing::double_fault();
+    #[cfg(feature = "test-int")]
+    {
+        assert!(
+            arch::x86_64::testing::interrupt_returns(),
+            "registers changed across an interrupt"
+        );
+        kinfo!("test-int: returned from interrupt, registers intact");
+    }
 
     // Under the gate harness (`cargo xtask gate`), end QEMU with a status
     // instead of halting forever.

@@ -30,6 +30,14 @@ pub fn restore_interrupts(were_enabled: bool) {
     }
 }
 
+/// CR2: the address that caused the last page fault.
+pub fn read_cr2() -> u64 {
+    let value: u64;
+    // SAFETY: reading CR2 in ring 0 has no side effects.
+    unsafe { asm!("mov {}, cr2", out(reg) value, options(nomem, nostack, preserves_flags)) };
+    value
+}
+
 /// RFLAGS interrupt-enable flag.
 const RFLAGS_IF: u64 = 1 << 9;
 

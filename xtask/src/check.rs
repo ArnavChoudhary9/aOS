@@ -8,6 +8,9 @@ use crate::{Result, cmd, kbuild::TARGET, root};
 const HOST_CRATES: &[&str] = &["xtask"];
 /// Crates built for the bare-metal target (linted for `TARGET`).
 const TARGET_CRATES: &[&str] = &["kernel"];
+/// Kernel features gates build with. Each is linted on its own, since code
+/// behind a feature is invisible to the default build.
+const KERNEL_FEATURES: &[&str] = &["test-panic", "test-pf", "test-df", "test-int"];
 
 pub fn check() -> Result {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -38,6 +41,12 @@ pub fn check() -> Result {
         ]);
         steps.push((format!("clippy {krate} ({TARGET})"), c));
     }
+    for feature in KERNEL_FEATURES {
+        let mut c = Command::new(&cargo);
+        c.args(["clippy", "-q", "-p", "kernel", "--target", TARGET])
+            .args(["--features", feature, "--", "-D", "warnings"]);
+        steps.push((format!("clippy kernel +{feature}"), c));
+    }
     for krate in HOST_CRATES {
         let mut c = Command::new(&cargo);
         c.args(["test", "-q", "-p", krate]);
@@ -57,5 +66,26 @@ pub fn check() -> Result {
         Ok(())
     } else {
         Err(format!("check failed: {}", failed.join(", ")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KERNEL_FEATURES;
+
+    #[test]
+    fn every_kernel_feature_is_linted() {
+        let manifest = std::fs::read_to_string(crate::root().join("kernel/Cargo.toml")).unwrap();
+        let manifest: toml::Table = manifest.parse().unwrap();
+        let mut declared: Vec<&str> = manifest["features"]
+            .as_table()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut linted = KERNEL_FEATURES.to_vec();
+        declared.sort_unstable();
+        linted.sort_unstable();
+        assert_eq!(declared, linted, "update KERNEL_FEATURES in check.rs");
     }
 }

@@ -1,0 +1,15 @@
+# Phase 0.5: an interrupt that returns leaves the registers as they were.
+name = "trap-return"
+timeout = "20s"
+
+[kernel]
+features = ["test-int"]
+
+[[expect]]
+re = 'WARN  kernel: unhandled interrupt vector 64 at rip=0xffffffff[0-9a-f]{8}$'
+
+[[expect]]
+re = 'INFO  kernel: test-int: returned from interrupt, registers intact$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'

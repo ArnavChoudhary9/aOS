@@ -1,0 +1,214 @@
+//! What happens after an entry stub: the trap frame and its dispatcher.
+//!
+//! Every CPU exception is fatal for now: dump the state and stop. (User-mode
+//! faults become messages in phase 2.7.) Other vectors are logged and
+//! ignored until phase 1.4 wires up real interrupts.
+
+use core::fmt;
+use core::mem::{offset_of, size_of};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use super::qemu::{self, QemuExit};
+use super::{backtrace, cpu, idt, init, tss};
+use crate::log;
+
+/// The CPU state at the moment of the trap, as it sits on the stack. Field
+/// order is the reverse of the push order in `entry`.
+#[repr(C)]
+pub struct TrapFrame {
+    pub r15: u64,
+    pub r14: u64,
+    pub r13: u64,
+    pub r12: u64,
+    pub r11: u64,
+    pub r10: u64,
+    pub r9: u64,
+    pub r8: u64,
+    pub rbp: u64,
+    pub rdi: u64,
+    pub rsi: u64,
+    pub rdx: u64,
+    pub rcx: u64,
+    pub rbx: u64,
+    pub rax: u64,
+    /// Pushed by the stub.
+    pub vector: u64,
+    /// Pushed by the CPU, or a dummy 0 from the stub.
+    pub error_code: u64,
+    // Pushed by the CPU.
+    pub rip: u64,
+    pub cs: u64,
+    pub rflags: u64,
+    pub rsp: u64,
+    pub ss: u64,
+}
+
+const _: () = {
+    assert!(size_of::<TrapFrame>() == 22 * 8);
+    assert!(offset_of!(TrapFrame, rax) == 14 * 8);
+    // `entry` reads CS at 24 bytes above the vector.
+    assert!(offset_of!(TrapFrame, cs) == offset_of!(TrapFrame, vector) + 24);
+};
+
+const PAGE_FAULT: u64 = 14;
+
+/// (mnemonic, name) for exception vectors 0..32.
+fn exception_name(vector: u64) -> (&'static str, &'static str) {
+    match vector {
+        0 => ("#DE", "divide error"),
+        1 => ("#DB", "debug"),
+        2 => ("NMI", "non-maskable interrupt"),
+        3 => ("#BP", "breakpoint"),
+        4 => ("#OF", "overflow"),
+        5 => ("#BR", "bound range"),
+        6 => ("#UD", "invalid opcode"),
+        7 => ("#NM", "device not available"),
+        8 => ("#DF", "double fault"),
+        10 => ("#TS", "invalid TSS"),
+        11 => ("#NP", "segment not present"),
+        12 => ("#SS", "stack segment"),
+        13 => ("#GP", "general protection"),
+        14 => ("#PF", "page fault"),
+        16 => ("#MF", "x87 floating point"),
+        17 => ("#AC", "alignment check"),
+        18 => ("#MC", "machine check"),
+        19 => ("#XM", "SIMD floating point"),
+        20 => ("#VE", "virtualization"),
+        21 => ("#CP", "control protection"),
+        28 => ("#HV", "hypervisor injection"),
+        29 => ("#VC", "VMM communication"),
+        30 => ("#SX", "security"),
+        _ => ("#??", "reserved"),
+    }
+}
+
+/// The page-fault error code, in words.
+struct PageFaultError(u64);
+
+impl fmt::Display for PageFaultError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let bit = |n: u32| self.0 & (1 << n) != 0;
+        write!(
+            f,
+            "[{} {} {}",
+            if bit(0) { "protection" } else { "not-present" },
+            if bit(1) { "write" } else { "read" },
+            if bit(2) { "user" } else { "kernel" },
+        )?;
+        if bit(3) {
+            f.write_str(" reserved-bit")?;
+        }
+        if bit(4) {
+            f.write_str(" instruction-fetch")?;
+        }
+        f.write_str("]")
+    }
+}
+
+/// Called by `trap_common` for every vector.
+pub extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
+    if frame.vector < 32 {
+        fatal_exception(frame);
+    }
+    kwarn!(
+        "unhandled interrupt vector {} at rip={:#x}",
+        frame.vector,
+        frame.rip
+    );
+}
+
+static IN_EXCEPTION: AtomicBool = AtomicBool::new(false);
+
+macro_rules! emit {
+    ($($arg:tt)*) => { log::emergency(format_args!($($arg)*)) };
+}
+
+fn fatal_exception(frame: &TrapFrame) -> ! {
+    let (mnemonic, name) = exception_name(frame.vector);
+    // CR2 first: any further page fault would overwrite it.
+    let cr2 = cpu::read_cr2();
+
+    if IN_EXCEPTION.swap(true, Ordering::SeqCst) {
+        // The dump itself faulted: say what we can and stop.
+        emit!(
+            "nested exception {mnemonic} rip={:#x} cr2={cr2:#x}",
+            frame.rip
+        );
+        qemu::exit(QemuExit::Failure);
+    }
+
+    let vector = frame.vector;
+    let err = frame.error_code;
+    if vector == PAGE_FAULT {
+        emit!(
+            "EXCEPTION {mnemonic} ({vector}) {name}: err={err:#x} {} cr2={cr2:#x}",
+            PageFaultError(err)
+        );
+    } else {
+        emit!("EXCEPTION {mnemonic} ({vector}) {name}: err={err:#x}");
+    }
+    emit!(
+        "rip={:#018x} cs={:#x} rflags={:#x}",
+        frame.rip,
+        frame.cs,
+        frame.rflags
+    );
+    emit!("rsp={:#018x} ss={:#x}", frame.rsp, frame.ss);
+    let registers = [
+        [
+            ("rax", frame.rax),
+            ("rbx", frame.rbx),
+            ("rcx", frame.rcx),
+            ("rdx", frame.rdx),
+        ],
+        [
+            ("rsi", frame.rsi),
+            ("rdi", frame.rdi),
+            ("rbp", frame.rbp),
+            ("r8 ", frame.r8),
+        ],
+        [
+            ("r9 ", frame.r9),
+            ("r10", frame.r10),
+            ("r11", frame.r11),
+            ("r12", frame.r12),
+        ],
+    ];
+    for [a, b, c, d] in registers {
+        emit!(
+            "{}={:#018x} {}={:#018x} {}={:#018x} {}={:#018x}",
+            a.0,
+            a.1,
+            b.0,
+            b.1,
+            c.0,
+            c.1,
+            d.0,
+            d.1
+        );
+    }
+    emit!(
+        "r13={:#018x} r14={:#018x} r15={:#018x}",
+        frame.r13,
+        frame.r14,
+        frame.r15
+    );
+    if vector == u64::from(idt::DOUBLE_FAULT) {
+        // Prove the CPU switched stacks: where is this frame?
+        let top = init::boot_tss().ist(tss::IST_DOUBLE_FAULT);
+        let address = core::ptr::from_ref(frame) as u64;
+        let on_ist1 = address >= top - tss::IST_STACK_SIZE as u64 && address < top;
+        emit!(
+            "handler stack: frame={address:#x} {}",
+            if on_ist1 { "on ist1" } else { "NOT on ist1" }
+        );
+    }
+
+    // Frame 0 is the faulting instruction itself; the rest follow the
+    // interrupted code's frame pointers.
+    emit!("bt: #0 {:#x}", frame.rip);
+    let frames = backtrace::walk_from(frame.rbp, |i, addr| emit!("bt: #{} {addr:#x}", i + 1));
+    emit!("bt: end ({} frames)", frames + 1);
+
+    qemu::exit(QemuExit::Failure)
+}

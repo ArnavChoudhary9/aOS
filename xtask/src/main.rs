@@ -24,6 +24,8 @@ pub struct Opts {
     pub tcg: bool,
     pub gdb: bool,
     pub all: bool,
+    /// `--features a,b`: kernel cargo features (build, run, image).
+    pub features: Vec<String>,
     /// `--elf PATH` (symbolize).
     pub elf: Option<PathBuf>,
     /// Positional arguments (gate names, symbolize log path).
@@ -47,6 +49,7 @@ commands:
 
 options:
   --release   optimized build
+  --features LIST  (build, image, run) kernel cargo features, e.g. test-pf
   --tcg       (run, gate) software emulation instead of KVM;
               `run --tcg` also logs every interrupt to target/qemu-int.log
   --gdb       (run) start paused with a GDB stub on localhost:1234, KASLR off
@@ -69,6 +72,13 @@ fn main() -> ExitCode {
             "--tcg" => opts.tcg = true,
             "--gdb" => opts.gdb = true,
             "--all" => opts.all = true,
+            "--features" => match args.next() {
+                Some(list) => opts.features.extend(list.split(',').map(String::from)),
+                None => {
+                    eprintln!("xtask: --features needs a list");
+                    return ExitCode::FAILURE;
+                }
+            },
             "--elf" => match args.next() {
                 Some(path) => opts.elf = Some(PathBuf::from(path)),
                 None => {
@@ -98,7 +108,7 @@ fn main() -> ExitCode {
     }
 
     let result = match command.as_str() {
-        "build" => kbuild::build_kernel(&opts, &[]).map(|_| ()),
+        "build" => kbuild::build_kernel(&opts, &opts.features).map(|_| ()),
         "image" => image::build_iso(&opts).map(|_| ()),
         "run" => run::run(&opts),
         "gate" => gate::main(&opts),

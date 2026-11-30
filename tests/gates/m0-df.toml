@@ -1,0 +1,23 @@
+# Phase 0.5: with an unusable stack, the double fault is still delivered,
+# on its own IST stack, instead of triple-faulting.
+name = "m0-df"
+expect_exit = "failure"
+timeout = "20s"
+
+[kernel]
+features = ["test-df"]
+
+[[expect]]
+re = 'ERROR kernel: EXCEPTION #DF \(8\) double fault: err=0x0$'
+
+[[expect]]
+re = 'ERROR kernel: rsp=0x00000000dead0000 ss=0x10$'
+
+[[expect]]
+re = 'ERROR kernel: handler stack: frame=0xffffffff[0-9a-f]{8} on ist1$'
+
+[[expect]]
+re = 'ERROR kernel: bt: end \(\d+ frames\)$'
+
+[[reject]]
+re = 'nested exception|PANIC|NOT on ist1'
