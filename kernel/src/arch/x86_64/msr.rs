@@ -2,6 +2,8 @@
 
 use core::arch::asm;
 
+/// Local APIC base address and mode bits.
+pub const IA32_APIC_BASE: u32 = 0x1B;
 /// Extended feature enables (syscall, no-execute).
 pub const IA32_EFER: u32 = 0xC000_0080;
 /// The GS segment base in use now.

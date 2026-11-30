@@ -1,0 +1,26 @@
+# Phase 1.4: ACPI is parsed, the APICs are up, the timer ticks at the right
+# rate (the kernel checks 200 ticks against the TSC), and the I/O APIC
+# delivers a routed device interrupt.
+name = "timer"
+timeout = "60s"
+
+[kernel]
+features = ["test-timer"]
+
+[[expect]]
+re = 'INFO  kernel: acpi: madt lapic=0x[0-9a-f]+ cpus=\d+ ioapics=1 overrides=\d+$'
+
+[[expect]]
+re = 'INFO  kernel: timer: tsc_hz=\d+ lapic_10ms=\d+$'
+
+[[expect]]
+re = 'INFO  kernel: timer: ticking every 10 ms, interrupts on$'
+
+[[expect]]
+re = 'INFO  kernel: timer: 200 ticks in \d+ ms$'
+
+[[expect]]
+re = 'INFO  kernel: ioapic: isa irq 0 -> gsi 2 -> vector 0x32, 10 interrupts received$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'

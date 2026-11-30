@@ -8,6 +8,14 @@ use super::{cpu, gdt, idt, msr, percpu, tss};
 static GDT: gdt::Gdt = gdt::Gdt::new();
 static TSS: tss::CpuTss = tss::CpuTss::new();
 
+static READY: AtomicBool = AtomicBool::new(false);
+
+/// Whether [`init_boot_cpu`] has finished, so exceptions and interrupts have
+/// somewhere to go.
+pub fn boot_cpu_ready() -> bool {
+    READY.load(Ordering::SeqCst)
+}
+
 /// The top of the boot CPU's IST stack `index`, for the double-fault dump.
 pub fn ist_stack_top(index: u8) -> u64 {
     TSS.ist(index)
@@ -85,4 +93,5 @@ pub fn init_boot_cpu() {
     // SAFETY: single call, interrupts disabled, GDT and TSS loaded above.
     unsafe { idt::load() };
     kinfo!("idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3");
+    READY.store(true, Ordering::SeqCst);
 }

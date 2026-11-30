@@ -1,15 +1,17 @@
 //! What happens after an entry stub: the trap frame and its dispatcher.
 //!
 //! Every CPU exception is fatal for now: dump the state and stop. (User-mode
-//! faults become messages in phase 2.7.) Other vectors are logged and
-//! ignored until phase 1.4 wires up real interrupts.
+//! faults become messages in phase 2.7.) The timer is handled; see
+//! [`interrupts`](super::interrupts) for the vector map. Other vectors are
+//! logged and ignored. (No device interrupt is routed yet, so none of those
+//! needs an end-of-interrupt.)
 
 use core::fmt;
 use core::mem::{offset_of, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::qemu::{self, QemuExit};
-use super::{backtrace, cpu, idt, init, kspace, tss};
+use super::{backtrace, cpu, idt, init, interrupts, kspace, tss};
 use crate::log;
 
 /// The CPU state at the moment of the trap, as it sits on the stack. Field
@@ -107,14 +109,20 @@ impl fmt::Display for PageFaultError {
 
 /// Called by `trap_common` for every vector.
 pub extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
-    if frame.vector < 32 {
-        fatal_exception(frame);
+    const TIMER: u64 = interrupts::TIMER_VECTOR as u64;
+    const SPURIOUS: u64 = interrupts::SPURIOUS_VECTOR as u64;
+    match frame.vector {
+        0..32 => fatal_exception(frame),
+        TIMER => interrupts::on_timer(),
+        // The LAPIC withdrew an interrupt. It expects no end-of-interrupt.
+        SPURIOUS => {}
+        #[cfg(feature = "test-timer")]
+        v if v == u64::from(super::testing::pit_vector()) => super::testing::on_pit_interrupt(),
+        vector => kwarn!(
+            "unhandled interrupt vector {vector} at rip={:#x}",
+            frame.rip
+        ),
     }
-    kwarn!(
-        "unhandled interrupt vector {} at rip={:#x}",
-        frame.vector,
-        frame.rip
-    );
 }
 
 static IN_EXCEPTION: AtomicBool = AtomicBool::new(false);

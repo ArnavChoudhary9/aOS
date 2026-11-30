@@ -24,6 +24,9 @@ use crate::mem::phys;
 
 pub const PRESENT: u64 = 1 << 0;
 pub const WRITABLE: u64 = 1 << 1;
+/// With `CACHE_DISABLE`, selects uncached (PAT entry 3) for device registers.
+pub const WRITE_THROUGH: u64 = 1 << 3;
+pub const CACHE_DISABLE: u64 = 1 << 4;
 /// In a leaf of a 2 MiB mapping (at the PD level).
 pub const HUGE: u64 = 1 << 7;
 /// Survives a CR3 reload: for mappings every address space shares.

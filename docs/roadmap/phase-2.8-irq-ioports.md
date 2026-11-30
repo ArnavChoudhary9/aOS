@@ -19,6 +19,7 @@ Hardware access is handed out by capability. An **IrqHandler** cap binds one int
 - Use ISA overrides from MADT (1.4) to map legacy IRQ → GSI.
 - Level-triggered PCI IRQs (later) rely on mask-until-ack. Edge-triggered ISA IRQs work the same way.
 - Gate harness extension: support `[[monitor]]` steps that send QEMU HMP commands (`sendkey`) over a `-monitor unix:` socket.
+- **From 1.4:** `ioapic::route` and `set_masked` exist, and `Madt::isa_route` applies the overrides (the `Madt` is returned by `interrupts::start`, so keep a copy). `trap_dispatch` sends no EOI for vectors it doesn't know: device vectors (0x30 + GSI) need a handler that does.
 
 ## Out of scope
 

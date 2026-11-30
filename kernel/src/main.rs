@@ -2,8 +2,8 @@
 //!
 //! Limine loads this PIE kernel at a randomized (KASLR) address and jumps to
 //! `arch::x86_64::boot::kmain`, which hands over to [`kernel_main`]. For now
-//! the kernel logs what it learned from Limine and halts, or exits QEMU when
-//! the cmdline contains `gate` (the test harness).
+//! the kernel sets itself up and then idles, or exits QEMU when the cmdline
+//! contains `gate` (the test harness).
 
 #![no_std]
 #![no_main]
@@ -25,7 +25,7 @@ mod time;
 
 use arch::x86_64::{
     boot::BootInfo,
-    cpu, init, kspace,
+    cpu, init, interrupts, kspace,
     qemu::{self, QemuExit},
 };
 use sync::SpinLock;
@@ -45,8 +45,8 @@ const LINK_BASE: u64 = 0xffff_ffff_8000_0000;
 /// Architecture-independent kernel entry, called by `kmain` once the boot
 /// protocol has been read.
 fn kernel_main(info: BootInfo) -> ! {
-    let (tsc_khz, tsc_source) = time::init();
     let bad_level = log::init(info.cmdline);
+    time::init();
 
     if !info.base_revision_supported {
         kerror!("Limine base revision 3 not supported, halting");
@@ -68,13 +68,13 @@ fn kernel_main(info: BootInfo) -> ! {
         yes_no(info.has_memmap),
         yes_no(info.has_modules),
         yes_no(info.has_framebuffer),
-        yes_no(info.has_rsdp),
+        yes_no(info.rsdp.is_some()),
         info.cmdline,
     );
     kinfo!(
-        "time: tsc ~{} MHz ({}, uncalibrated until phase 1.4)",
-        tsc_khz / 1000,
-        tsc_source.name()
+        "time: tsc {} MHz, measured against the PIT; invariant={}",
+        time::tsc_hz() / 1_000_000,
+        yes_no(cpu::invariant_tsc()),
     );
     if let Some(level) = bad_level {
         kwarn!("unknown log level `{level}` on the cmdline; using info");
@@ -115,6 +115,13 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
     obj::init();
     obj::selftest();
 
+    let rsdp = info.rsdp.expect("the bootloader reported no ACPI RSDP");
+    #[cfg_attr(not(feature = "test-timer"), allow(unused_variables))]
+    let madt = interrupts::start(rsdp);
+    // Two ticks: they arrive, and the first one was acknowledged.
+    time::wait_ticks(2, 1_000_000_000);
+    kinfo!("timer: ticking every 10 ms, interrupts on");
+
     #[cfg(feature = "test-panic")]
     test_panic();
     #[cfg(feature = "test-pf")]
@@ -136,6 +143,12 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
         kinfo!("test-int: returned from interrupt, registers intact");
     }
 
+    #[cfg(feature = "test-timer")]
+    {
+        time::test_timer();
+        arch::x86_64::testing::route_pit(&madt);
+    }
+
     // Under the gate harness (`cargo xtask gate`), end QEMU with a status
     // instead of halting forever.
     if info.cmdline.split_whitespace().any(|word| word == "gate") {
@@ -143,7 +156,10 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
         qemu::exit(QemuExit::Success);
     }
 
-    cpu::halt_forever();
+    // Nothing left to do: sleep, waking for each tick.
+    loop {
+        cpu::wait_for_interrupt();
+    }
 }
 
 /// `test-panic` feature: panic a couple of calls deep, so the backtrace has

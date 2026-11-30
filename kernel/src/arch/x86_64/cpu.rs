@@ -1,7 +1,7 @@
 //! Basic CPU control and identification.
 
 use core::arch::asm;
-use core::arch::x86_64::{__cpuid, __cpuid_count, CpuidResult};
+use core::arch::x86_64::__cpuid;
 
 /// Disable interrupts and halt this CPU forever.
 pub fn halt_forever() -> ! {
@@ -28,6 +28,30 @@ pub fn restore_interrupts(were_enabled: bool) {
         // kernel was prepared to take them. A compiler barrier, as above.
         unsafe { asm!("sti", options(nostack)) };
     }
+}
+
+/// Start taking interrupts.
+///
+/// # Safety
+/// The IDT and every interrupt controller that can raise an interrupt must be
+/// set up.
+pub unsafe fn enable_interrupts() {
+    // SAFETY: the caller's contract. A compiler barrier (no `nomem`).
+    unsafe { asm!("sti", options(nostack)) };
+}
+
+/// Sleep until the next interrupt. With interrupts disabled, only an NMI
+/// ends the wait.
+pub fn wait_for_interrupt() {
+    // SAFETY: `hlt` pauses this CPU. Handlers that run meanwhile may change
+    // memory, so there is no `nomem`.
+    unsafe { asm!("hlt", options(nostack, preserves_flags)) };
+}
+
+/// Whether the TSC runs at a constant rate in every power state
+/// (cpuid 0x8000_0007, EDX bit 8). Virtual machines often hide this.
+pub fn invariant_tsc() -> bool {
+    __cpuid(0x8000_0000).eax >= 0x8000_0007 && __cpuid(0x8000_0007).edx & (1 << 8) != 0
 }
 
 /// CR2: the address that caused the last page fault.
@@ -75,16 +99,6 @@ pub fn rdtsc() -> u64 {
         asm!("rdtsc", out("eax") lo, out("edx") hi, options(nomem, nostack, preserves_flags))
     };
     (u64::from(hi) << 32) | u64::from(lo)
-}
-
-/// Execute `cpuid` for `leaf` (subleaf 0).
-pub fn cpuid(leaf: u32) -> CpuidResult {
-    __cpuid_count(leaf, 0)
-}
-
-/// The highest standard `cpuid` leaf this CPU supports.
-pub fn cpuid_max_leaf() -> u32 {
-    __cpuid(0).eax
 }
 
 /// The current frame pointer (RBP).
