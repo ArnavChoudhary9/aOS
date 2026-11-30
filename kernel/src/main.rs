@@ -18,6 +18,7 @@ mod arch;
 extern crate alloc;
 
 mod mem;
+mod obj;
 mod panic;
 mod sync;
 mod time;
@@ -111,6 +112,8 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
     mem::reclaim_bootloader_memory();
     mem::heap::init();
     mem::heap::test_heap();
+    obj::init();
+    obj::selftest();
 
     #[cfg(feature = "test-panic")]
     test_panic();

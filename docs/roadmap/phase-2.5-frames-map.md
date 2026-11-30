@@ -22,6 +22,7 @@ Memory is controlled by capabilities. The kernel hands rootsrv **Frame** capabil
 - Zero frames before first handoff? The kernel zeroes FreeRam lazily on the first map of a root-derived frame by default; document it. memsrv will zero again for its clients.
 - Large mappings: map loops over 4 KiB pages. 2 MiB pages are a later optimization.
 - Record `cap_info` in the decision log if the design doc doesn't list it.
+- **From 1.3:** Frame objects need an `ObjType` variant and a row in the `slabs!` table (`kernel/src/obj/mod.rs`). `Quota` already has `charge_pt_pages`.
 
 ## Out of scope
 

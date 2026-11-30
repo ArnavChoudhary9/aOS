@@ -19,6 +19,7 @@ Capabilities are real. Each process has a CapTable of slots. A slot holds `(obje
 - Choose and document **object lifetime**: the object is destroyed when its last capability slot is deleted (a refcount kept in the object), with revoke as the tool to force that. This is what the supervisor relies on in M4.
 - Revoke must not recurse on the kernel stack. Use an explicit work list or a link walk.
 - Cross-table links mean each table's lock is not enough. Use one global capability lock for now (single core, SMP-ready later) and document it.
+- **From 1.3:** `obj::destroy` removes an object at once; the reference count for the lifetime rule above is new here. `CapTable` (in `kernel/src/obj/types.rs`) holds only its `QuotaRef`; slot storage of a size chosen at creation doesn't fit a fixed slab slot and needs its own plan.
 - `obj_create` for Thread or AddrSpace returns the cap only. Configuration comes in 2.6.
 
 ## Out of scope

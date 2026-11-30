@@ -119,6 +119,11 @@ pub fn free_frames(phys: u64, count: usize) {
     });
 }
 
+/// Frames in the kernel pool, free or not.
+pub fn frame_count() -> usize {
+    with_pool(|p| p.frames.frames())
+}
+
 pub fn free_frame_count() -> usize {
     with_pool(|p| p.frames.free_frames())
 }

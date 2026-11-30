@@ -1,0 +1,13 @@
+# Phase 1.3: the kernel object slabs are carved from the pool, and their
+# boot self-check (exhaustion, stale references, quotas) passes.
+name = "kobj"
+timeout = "20s"
+
+[[expect]]
+re = 'INFO  kernel: kobj: slabs thread=\d+ aspace=\d+ endpoint=\d+ .*quota=\d+ size=\d+ KiB pool_used=\d+%$'
+
+[[expect]]
+re = 'INFO  kernel: kobj: selftest ok \(\d+ endpoints filled twice, quota enforced\)$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
