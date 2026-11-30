@@ -12,7 +12,7 @@ The kernel replaces Limine's page tables with its own. The kernel image is mappe
 - Kernel PML4: walk the kernel ELF program headers (from Limine's executable address plus the in-memory ELF, or linker-script symbols `__text_start`, …) and map each section with exact permissions. HHDM uses 2 MiB pages for all memmap entries, marked NX. Load CR3.
 - Enable `EFER.NXE` (MSR 0xC0000080 bit 11), `CR4.PGE`, and `CR0.WP` so the kernel cannot write read-only pages.
 - `kernel/src/mem/heap.rs`: `linked_list_allocator::LockedHeap` as `#[global_allocator]` over a 4 MiB region taken from the pool (grows later if needed). Enables `alloc` in the kernel.
-- Guard pages: put the boot stack and the IST stacks in pool memory mapped through a dedicated kernel-stack region, with one unmapped page below each. Move the `m0-df` gate here if it was deferred.
+- Guard pages: put the boot stack and the IST stacks in pool memory mapped through a dedicated kernel-stack region, with one unmapped page below each. 0.5 shipped `m0-df` with a forced bad RSP (`test-df`). Once the guard page exists, add a second case that overflows the boot stack by unbounded recursion and expects the same `#DF` on IST1.
 - `tests/gates/wp.toml` (feature `test-wp`: write to a function's address → `#PF` with err P+W set).
 
 ## Technical notes

@@ -1,0 +1,29 @@
+# Milestone M0: a deliberate kernel page fault prints a decoded register
+# dump and backtrace, then stops cleanly.
+name = "m0"
+expect_exit = "failure"
+timeout = "20s"
+
+[kernel]
+features = ["test-pf"]
+
+[[expect]]
+re = 'INFO  kernel: idt: loaded 256 vectors'
+
+[[expect]]
+re = 'ERROR kernel: EXCEPTION #PF \(14\) page fault: err=0x2 \[not-present write kernel\] cr2=0xdead0000$'
+
+[[expect]]
+re = 'ERROR kernel: rip=0xffffffff[0-9a-f]{8} cs=0x8 rflags=0x[0-9a-f]+$'
+
+[[expect]]
+re = 'ERROR kernel: r13=0x[0-9a-f]{16} r14=0x[0-9a-f]{16} r15=0x[0-9a-f]{16}$'
+
+[[expect]]
+re = 'ERROR kernel: bt: #0 0xffffffff[0-9a-f]{8}$'
+
+[[expect]]
+re = 'ERROR kernel: bt: end \(([2-9]|[1-9]\d) frames\)$'
+
+[[reject]]
+re = 'nested exception|PANIC'

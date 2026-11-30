@@ -1,12 +1,23 @@
 //! Bringing up this CPU's tables, in the one order that works.
 
-use super::{gdt, msr, percpu, tss};
+use core::sync::atomic::{AtomicPtr, Ordering};
+
+use super::{gdt, idt, msr, percpu, tss};
 
 static GDT: gdt::Gdt = gdt::Gdt::new();
 static TSS: tss::CpuTss = tss::CpuTss::new();
+/// The loaded TSS, published for the double-fault dump.
+static LOADED_TSS: AtomicPtr<tss::Tss> = AtomicPtr::new(core::ptr::null_mut());
 
-/// Load the GDT and TSS and set up per-CPU data for the boot CPU, logging
-/// and verifying each step.
+/// The boot CPU's TSS. Panics before [`init_boot_cpu`].
+pub fn boot_tss() -> &'static tss::Tss {
+    // SAFETY: the pointer is null or was made from a `&'static Tss`.
+    let tss = unsafe { LOADED_TSS.load(Ordering::Relaxed).as_ref() };
+    tss.expect("TSS not loaded yet")
+}
+
+/// Load the GDT, TSS, per-CPU data and IDT for the boot CPU, logging and
+/// verifying each step.
 ///
 /// # Safety
 /// Call exactly once, on the boot CPU, with interrupts disabled.
@@ -16,6 +27,7 @@ pub unsafe fn init_boot_cpu() {
     // SAFETY: single call on the only CPU, interrupts disabled; `GDT` and
     // `TSS` are used by nothing else.
     unsafe { gdt::load(&GDT, tss) };
+    LOADED_TSS.store(core::ptr::from_ref(tss).cast_mut(), Ordering::Relaxed);
 
     let (cs, ss, tr) = gdt::selectors();
     assert_eq!(
@@ -47,4 +59,8 @@ pub unsafe fn init_boot_cpu() {
     );
     assert_eq!(kernel_gs, 0, "IA32_KERNEL_GS_BASE");
     kinfo!("percpu: cpu{} self={via_gs:p} ok", via_gs.cpu_id);
+
+    // SAFETY: single call, interrupts disabled, GDT and TSS loaded above.
+    unsafe { idt::load() };
+    kinfo!("idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3");
 }

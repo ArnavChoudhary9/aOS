@@ -10,11 +10,12 @@ The near-term goal is a QEMU virtual machine that boots to a shell, runs C progr
 
 ## Current status
 
-**Latest phase: [0.4 — GDT, TSS, per-CPU](docs/roadmap/phase-0.4-gdt-tss-percpu.md)** · Milestone M0 (It boots)
+**Latest phase: [0.5 — IDT and exception stubs](docs/roadmap/phase-0.5-idt-exceptions.md)** · Completes milestone M0 (It boots)
 
 - **Boot:** the kernel boots under Limine at a random address on each boot (KASLR), and halts.
 - **Logging:** it logs to two serial ports. The console (your terminal) shows the boot line and any warnings; the full timestamped log goes to `target/aos-log.txt`.
 - **CPU setup:** the kernel installs its own segment table (GDT), task state segment with separate stacks for critical faults (TSS), and per-CPU data, and checks each one at boot.
+- **CPU exceptions:** a fault such as a page fault or double fault prints a decoded register dump and a backtrace, instead of silently resetting the machine.
 - **Panics:** a kernel panic prints its location and a backtrace, and `cargo xtask symbolize` turns that backtrace into function names and source lines.
 - **Debugging:** `cargo xtask gdb` attaches GDB with the kernel's symbols already loaded.
 - **Automated checks:** `cargo xtask gate --all` boots every test scenario and reports PASS or FAIL.
@@ -47,7 +48,7 @@ cargo xtask run
 
 The first run takes longer. It installs the pinned Rust toolchain (from `rust-toolchain.toml`) and downloads the Limine bootloader into `target/limine/`, checking its SHA-256.
 
-### What you should see (phase 0.4)
+### What you should see (phase 0.5)
 
 In your terminal (COM1, the console):
 
@@ -69,9 +70,22 @@ In `target/aos-log.txt` (COM2, the full log; watch it live with `tail -f target/
 [    30] INFO  kernel: gdt: loaded cs=0x8 ss=0x10 tr=0x28 user_cs=0x23 user_ds=0x1b
 [    37] INFO  kernel: tss: loaded ist1=0xffffffff9a965190 ist2=0xffffffff9a969190 ist3=0xffffffff9a96d190
 [    46] INFO  kernel: percpu: cpu0 self=0xffffffff9a96daf0 ok
+[    53] INFO  kernel: idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3
 ```
 
-The `[ms]` timestamps are approximate until phase 1.4 calibrates the clock. To see a panic with a symbolized backtrace, run `cargo xtask gate panic`.
+The `[ms]` timestamps are approximate until phase 1.4 calibrates the clock. To see a panic with a symbolized backtrace, run `cargo xtask gate panic`. To see a CPU exception dump, run `cargo xtask gate m0` (page fault) or `cargo xtask gate m0-df` (double fault):
+
+```text
+ERROR kernel: EXCEPTION #PF (14) page fault: err=0x2 [not-present write kernel] cr2=0xdead0000
+ERROR kernel: rip=0xffffffffdbad7839 cs=0x8 rflags=0x10086
+ERROR kernel: rsp=0xffff91191ffaebf0 ss=0x10
+ERROR kernel: rax=0x00000000dead0000 rbx=0x0000000000000003 rcx=0xffffffffffff1100 rdx=0x0000000000000001
+...
+kernel backtrace (symbolized):
+  #0  0xffffffffe7f27839 kernel::arch::x86_64::testing::page_fault (kernel/src/arch/x86_64/testing.rs:13)
+  #1  0xffffffffe7f2994b kernel::kernel_main (kernel/src/main.rs:75)
+  #2  0xffffffffe7f23ac1 kmain (kernel/src/arch/x86_64/boot.rs:91)
+```
 
 ### Check the latest phase automatically
 
@@ -106,6 +120,7 @@ A failing gate prints the expectation it was waiting for, why QEMU stopped, and 
 | `cargo xtask image` | Build the kernel and pack `target/aos.iso` |
 | `cargo xtask run` | Build the image and boot it in QEMU with KVM: console in your terminal, full log in `target/aos-log.txt` |
 | `cargo xtask run --release` | Same, with an optimized build |
+| `cargo xtask run --features test-pf` | Run with a kernel test feature (`test-pf`, `test-df`, `test-int`, `test-panic`) |
 | `cargo xtask run --tcg` | Software emulation, logging every interrupt to `target/qemu-int.log` (for triple faults) |
 | `cargo xtask run --gdb` | Start paused with a GDB stub on `localhost:1234`, with KASLR off |
 | `cargo xtask run -- <args>` | Pass extra arguments to QEMU, e.g. `-- -m 128M` |

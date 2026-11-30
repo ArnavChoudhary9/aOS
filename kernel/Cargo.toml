@@ -19,3 +19,6 @@ spin = { version = "=0.12.3", default-features = false, features = ["spin_mutex"
 [features]
 # Test scenarios, enabled per gate (tests/gates/*.toml `[kernel] features`).
 test-panic = []
+test-pf = []
+test-df = []
+test-int = []

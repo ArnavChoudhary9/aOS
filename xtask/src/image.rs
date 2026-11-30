@@ -20,7 +20,7 @@ pub fn build_iso(opts: &Opts) -> Result<PathBuf> {
 
 /// Build the kernel and `target/aos.iso` with the given `limine.conf` text.
 pub fn build_iso_with(opts: &Opts, limine_conf: &str) -> Result<PathBuf> {
-    let kernel = kbuild::build_kernel(opts, &[])?;
+    let kernel = kbuild::build_kernel(opts, &opts.features)?;
     pack_iso(&kernel, limine_conf, &target_dir())
 }
 

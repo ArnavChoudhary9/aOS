@@ -491,6 +491,9 @@ Recorded by the phase that made them.
 | 0.3 | `cargo xtask run --gdb` boots with KASLR off; `xtask gdb` uses a hardware breakpoint | Symbols match from the first instruction, and a software breakpoint can't be planted before the kernel is mapped |
 | 0.3 | Log timestamps use a cpuid-estimated TSC frequency (falling back to 1 GHz) until 1.4 | Calibration needs the PIT and APIC, which come in 1.4 |
 | 0.3 | Gate specs gain `[[reject]]` patterns | Needed to assert that INFO lines stay off the console |
+| 0.5 | `trap_common` does **not** adjust RSP before calling Rust (the 0.5 spec said to subtract 8) | The CPU aligns RSP to 16 before pushing, and the 22-word frame is a multiple of 16, so subtracting 8 would misalign it |
+| 0.5 | `m0-df` forces a double fault with an unmapped RSP; the real stack-overflow case moves to 1.2 | It needs a guard page, which needs the kernel's own page tables |
+| 0.5 | `xtask check` lints each kernel feature (a test keeps the list equal to `kernel/Cargo.toml`); `build`, `image` and `run` accept `--features` | Feature-gated code was never linted, and the fault builds need to be runnable by hand |
 
 ### Host prerequisites
 
