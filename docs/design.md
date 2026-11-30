@@ -508,6 +508,10 @@ Recorded by the phase that made them.
 | 1.4 | The TSC is measured against the PIT first thing in boot; the cpuid estimate is gone | Log timestamps never change scale |
 | 1.4 | `wait_ticks` polls instead of halting, and boot waits for two ticks | A dead timer is reported, not slept on; a missing EOI still delivers the first tick |
 | 1.4 | Exactly one I/O APIC and xAPIC mode are supported | All q35 needs |
+| 1.5 | Saved registers, FPU image and stack live in `arch::switch`, one entry per thread slot, not in the `Thread` object; its interface is `switch(slot)` | Safe code then can't resume a context twice or with a bad stack pointer |
+| 1.5 | The run queue is a global behind a lock; the per-CPU struct holds only the current thread | Per-CPU fields are atomics; per-CPU queues belong to SMP |
+| 1.5 | A thread preempted by a higher priority goes to the front of its queue and keeps the rest of its turn | Interruptions don't shorten turns |
+| 1.5 | The kernel counts held spinlocks, and a context switch asserts none | Enforces the lock discipline instead of only documenting it |
 
 ### Host prerequisites
 

@@ -20,6 +20,7 @@ const KERNEL_FEATURES: &[&str] = &[
     "test-stack-overflow",
     "test-heap",
     "test-timer",
+    "test-sched",
 ];
 
 pub fn check() -> Result {

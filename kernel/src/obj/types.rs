@@ -1,11 +1,8 @@
-//! The object types. Most are empty placeholders: the phase that implements
+//! The object types not yet in use. They are empty placeholders: the phase that implements
 //! each one adds its fields. Growing a type grows its slab, which the
 //! compile-time budget check in the parent module catches.
 
 use aos_kcore::quota::QuotaRef;
-
-/// Filled in by phase 1.5.
-pub struct Thread;
 
 /// Filled in by phase 1.6.
 pub struct AddrSpace;

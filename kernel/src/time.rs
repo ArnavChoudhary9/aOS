@@ -13,6 +13,8 @@ use crate::arch::x86_64::{cpu, pit};
 static BOOT_TSC: AtomicU64 = AtomicU64::new(0);
 /// A placeholder until [`init`] measures it, in case that panics and logs.
 static TSC_HZ: AtomicU64 = AtomicU64::new(1_000_000_000);
+/// Timer ticks per second: one every 10 ms.
+pub const TICKS_PER_SECOND: u64 = 100;
 /// 10 ms timer ticks since interrupts were enabled.
 static TICKS: AtomicU64 = AtomicU64::new(0);
 

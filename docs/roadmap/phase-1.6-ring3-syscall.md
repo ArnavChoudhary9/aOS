@@ -23,6 +23,7 @@ User-mode code runs. An AddrSpace object owns a PML4 that shares the kernel half
 - Every interrupt or exception arriving from CPL3 needs `swapgs` on entry and exit. The common stub from 0.5 already checks `cs & 3`.
 - Zero all scratch registers that the kernel does not return values in on `sysret`, so no kernel data leaks.
 - Running C code (SSE) in user mode later depends on the FXSAVE work from 1.5.
+- **From 1.5:** `switch::switch` already sets TSS.RSP0 and `percpu.kernel_rsp_scratch` to the next thread's stack top (0 for idle), and keeps FPU state per thread. Switching CR3 is new and belongs next to it. `thread_exit` and killing a faulting user thread are both `sched::exit()`. `sched::spawn` starts kernel threads only; a user thread can start as one that enters ring 3.
 
 ## Out of scope
 

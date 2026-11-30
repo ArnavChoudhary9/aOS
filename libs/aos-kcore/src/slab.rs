@@ -24,6 +24,12 @@ impl ObjRef {
     pub fn generation(self) -> u32 {
         self.generation
     }
+
+    /// The reference as one word, for places that can hold only a number.
+    /// Never 0, since generations start at 1.
+    pub fn to_bits(self) -> u64 {
+        (u64::from(self.generation) << 32) | u64::from(self.index)
+    }
 }
 
 /// Generations start here, so an all-zero `ObjRef` never resolves.

@@ -33,6 +33,13 @@ pub fn use_guarded_ist_stacks(stacks: [KernelStack; 3]) {
     log_ist("tss: guarded ist stacks");
 }
 
+/// Record the running thread's kernel stack, for entries from user mode.
+pub(super) fn set_kernel_stack(top: u64) {
+    // SAFETY: only `switch` calls this, with the stack of the thread it is
+    // switching to.
+    unsafe { TSS.set_rsp0(top) };
+}
+
 fn log_ist(what: &str) {
     kinfo!(
         "{what} ist1={:#x} ist2={:#x} ist3={:#x}",

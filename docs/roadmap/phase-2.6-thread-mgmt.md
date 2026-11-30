@@ -19,6 +19,7 @@ Userspace can build a complete new process: create an AddrSpace, a CapTable and 
 - A thread whose AddrSpace or CapTable is destroyed is killed.
 - Priority 255 is reserved for the kernel idle and timer path; clamp user priorities to 1–254.
 - `thread_info` needs `Read` on the thread cap. Configure, resume and suspend need `Write`.
+- **From 1.5:** there is no `Suspended` state yet. `RunQueue::remove` exists for taking a ready thread out of the queue.
 
 ## Out of scope
 

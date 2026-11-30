@@ -54,6 +54,14 @@ pub fn invariant_tsc() -> bool {
     __cpuid(0x8000_0000).eax >= 0x8000_0007 && __cpuid(0x8000_0007).edx & (1 << 8) != 0
 }
 
+/// Whether this CPU is taking interrupts (RFLAGS.IF).
+pub fn interrupts_enabled() -> bool {
+    let rflags: u64;
+    // SAFETY: reading RFLAGS through the stack changes nothing.
+    unsafe { asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags)) };
+    rflags & RFLAGS_IF != 0
+}
+
 /// CR2: the address that caused the last page fault.
 pub fn read_cr2() -> u64 {
     let value: u64;
@@ -88,7 +96,7 @@ control_register!(read_cr0, write_cr0, "cr0");
 control_register!(read_cr4, write_cr4, "cr4");
 
 /// RFLAGS interrupt-enable flag.
-const RFLAGS_IF: u64 = 1 << 9;
+pub const RFLAGS_IF: u64 = 1 << 9;
 
 /// Read the time-stamp counter.
 pub fn rdtsc() -> u64 {

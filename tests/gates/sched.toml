@@ -1,0 +1,42 @@
+# Phase 1.5: two equal threads that never yield are preempted into turns, each
+# keeping its own FPU state; a higher-priority thread preempts at once; and
+# finished threads are cleaned up. The kernel checks the last three itself.
+name = "sched"
+timeout = "60s"
+
+[kernel]
+features = ["test-sched"]
+
+[[expect]]
+re = 'INFO  kernel: sched: ready, 50 ms turns; this is the idle thread$'
+
+[[expect]]
+re = 'INFO  kernel: sched: started A,B$'
+
+# A, B, A, B: they take turns.
+[[expect]]
+re = 'INFO  kernel: sched: A \d$'
+
+[[expect]]
+re = 'INFO  kernel: sched: B \d$'
+
+[[expect]]
+re = 'INFO  kernel: sched: A \d$'
+
+[[expect]]
+re = 'INFO  kernel: sched: B \d$'
+
+[[expect]]
+re = 'INFO  kernel: sched: A and B finished, FPU state intact, \d+ context switches$'
+
+[[expect]]
+re = 'INFO  kernel: sched: block and wake ok, higher priority preempts at once$'
+
+[[expect]]
+re = 'INFO  kernel: sched: 200 threads came and went without using more memory$'
+
+[[expect]]
+re = 'INFO  kernel: sched: done$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'

@@ -8,6 +8,7 @@ pub mod directmap;
 pub mod frame;
 pub mod memmap;
 pub mod quota;
+pub mod runqueue;
 pub mod slab;
 pub mod time;
 

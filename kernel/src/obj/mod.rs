@@ -10,6 +10,7 @@
 //! wrong between "charge the quota" and "take a slot".
 
 mod selftest;
+mod thread;
 mod types;
 
 use aos_kcore::FRAME_SIZE;
@@ -17,9 +18,8 @@ use aos_kcore::quota::{self, CreateError, ObjType, Owned, Quota, QuotaRef, Remov
 use aos_kcore::slab::{ObjRef, Slab, Slot};
 
 pub use selftest::selftest;
-pub use types::{
-    AddrSpace, CapTable, Endpoint, IoPortRange, IrqHandler, Notification, Reply, Thread,
-};
+pub use thread::{BlockReason, Thread, ThreadState};
+pub use types::{AddrSpace, CapTable, Endpoint, IoPortRange, IrqHandler, Notification, Reply};
 
 use crate::arch::x86_64::poolmem;
 use crate::mem::phys;
@@ -27,6 +27,9 @@ use crate::sync::SpinLock;
 
 /// Process quotas that can exist at once, including the kernel's.
 const QUOTAS: usize = 512;
+
+/// Threads that can exist at once. The scheduler's tables are this long too.
+pub const THREADS: usize = 1024;
 
 /// The most pool memory the slabs may take. The smallest pool is 16 MiB, and
 /// the page tables, heap and stacks need the rest.
@@ -87,7 +90,7 @@ macro_rules! slabs {
 }
 
 slabs! {
-    Thread: threads[1024],
+    Thread: threads[THREADS],
     AddrSpace: address_spaces[512],
     Endpoint: endpoints[4096],
     Notification: notifications[4096],
