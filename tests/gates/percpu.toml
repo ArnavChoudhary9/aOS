@@ -1,0 +1,17 @@
+# Phase 0.4: the kernel loads its own GDT and TSS and reaches per-CPU data
+# through GS. The kernel asserts the live selectors and gs:[0] itself, so a
+# mismatch panics and fails the gate.
+name = "percpu"
+timeout = "20s"
+
+[[expect]]
+re = 'INFO  kernel: gdt: loaded cs=0x8 ss=0x10 tr=0x28 user_cs=0x23 user_ds=0x1b$'
+
+[[expect]]
+re = 'INFO  kernel: tss: loaded ist1=0xffffffff[0-9a-f]{8} ist2=0xffffffff[0-9a-f]{8} ist3=0xffffffff[0-9a-f]{8}$'
+
+[[expect]]
+re = 'INFO  kernel: percpu: cpu0 self=0xffffffff[0-9a-f]{8} ok$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'

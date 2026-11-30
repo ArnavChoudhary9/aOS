@@ -16,13 +16,12 @@
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicU8, Ordering};
 
-use spin::Mutex;
-
 use crate::arch::x86_64::uart::{COM1_BASE, COM2_BASE, Uart};
+use crate::sync::SpinLock;
 use crate::time;
 
-static COM1: Mutex<Uart> = Mutex::new(Uart::new(COM1_BASE));
-static COM2: Mutex<Uart> = Mutex::new(Uart::new(COM2_BASE));
+static COM1: SpinLock<Uart> = SpinLock::new(Uart::new(COM1_BASE));
+static COM2: SpinLock<Uart> = SpinLock::new(Uart::new(COM2_BASE));
 static MAX_LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
 
 /// Log severity, most severe first.

@@ -1,0 +1,32 @@
+//! Model-specific registers.
+
+use core::arch::asm;
+
+/// The GS segment base in use now.
+pub const IA32_GS_BASE: u32 = 0xC000_0101;
+/// The value `swapgs` exchanges with the GS base.
+pub const IA32_KERNEL_GS_BASE: u32 = 0xC000_0102;
+
+/// # Safety
+/// `msr` must exist on this CPU (otherwise `rdmsr` raises #GP).
+pub unsafe fn read(msr: u32) -> u64 {
+    let lo: u32;
+    let hi: u32;
+    // SAFETY: the caller guarantees the MSR exists.
+    unsafe {
+        asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi,
+             options(nomem, nostack, preserves_flags))
+    };
+    (u64::from(hi) << 32) | u64::from(lo)
+}
+
+/// # Safety
+/// `msr` must exist, and writing `value` must be valid: MSRs reconfigure the
+/// CPU and can break memory safety.
+pub unsafe fn write(msr: u32, value: u64) {
+    // SAFETY: the caller upholds the contract above.
+    unsafe {
+        asm!("wrmsr", in("ecx") msr, in("eax") value as u32, in("edx") (value >> 32) as u32,
+             options(nostack, preserves_flags))
+    };
+}
