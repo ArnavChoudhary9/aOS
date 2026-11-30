@@ -4,6 +4,12 @@ use core::arch::asm;
 
 /// Local APIC base address and mode bits.
 pub const IA32_APIC_BASE: u32 = 0x1B;
+/// Segment selectors for `syscall` and `sysret`.
+pub const IA32_STAR: u32 = 0xC000_0081;
+/// Where `syscall` jumps in 64-bit mode.
+pub const IA32_LSTAR: u32 = 0xC000_0082;
+/// RFLAGS bits `syscall` clears.
+pub const IA32_SFMASK: u32 = 0xC000_0084;
 /// Extended feature enables (syscall, no-execute).
 pub const IA32_EFER: u32 = 0xC000_0080;
 /// The GS segment base in use now.

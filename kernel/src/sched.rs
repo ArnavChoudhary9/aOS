@@ -22,14 +22,17 @@
 //! the way out of the interrupt ([`preempt_point`]), or, for a wake-up from
 //! thread code with interrupts on, before [`wake`] returns.
 
+use alloc::sync::Arc;
+use core::fmt;
 use core::sync::atomic::Ordering;
 
 use aos_kcore::quota::CreateError;
 use aos_kcore::runqueue::RunQueue;
 use aos_kcore::slab::ObjRef;
 
-use crate::arch::x86_64::{cpu, percpu::percpu, switch};
-use crate::obj::{self, BlockReason, Thread, ThreadState};
+use crate::arch::x86_64::uspace::UserSpace;
+use crate::arch::x86_64::{cpu, percpu::percpu, switch, syscall};
+use crate::obj::{self, AddrSpace, BlockReason, Thread, ThreadState, UserStart};
 use crate::sync::{InterruptsOff, SpinLock};
 
 /// A turn is five 10 ms ticks.
@@ -195,15 +198,49 @@ pub fn spawn(
     entry: extern "C" fn(u64),
     arg: u64,
 ) -> Result<ObjRef, CreateError> {
+    let thread = Thread::new(name, priority, ThreadState::Ready, TIMESLICE_TICKS);
+    start(thread, entry, arg, None)
+}
+
+/// Start a thread that runs user code in the address space `space` names,
+/// beginning as `at` describes.
+///
+/// # Panics
+/// As [`spawn`], or if `space` is stale.
+#[cfg_attr(not(user_tests), allow(dead_code))]
+pub fn spawn_user(
+    name: &'static str,
+    priority: u8,
+    space: ObjRef,
+    at: UserStart,
+) -> Result<ObjRef, CreateError> {
+    let space: Arc<UserSpace> = obj::with(space, |a: &mut AddrSpace| a.space.clone())
+        .expect("sched: no such address space");
+    let mut thread = Thread::new(name, priority, ThreadState::Ready, TIMESLICE_TICKS);
+    thread.user = Some(at);
+    start(thread, first_user_entry, 0, Some(space))
+}
+
+/// A user thread's life in the kernel before it leaves for user mode.
+extern "C" fn first_user_entry(_: u64) {
+    let current = SCHEDULER.lock().current.expect("sched: not initialized");
+    let at = thread(current, |t| t.user).expect("sched: not a user thread");
+    syscall::enter_user(at.rip, at.rsp, at.arg)
+}
+
+fn start(
+    thread: Thread,
+    entry: extern "C" fn(u64),
+    arg: u64,
+    space: Option<Arc<UserSpace>>,
+) -> Result<ObjRef, CreateError> {
+    let priority = thread.priority;
     assert!(priority > IDLE_PRIORITY, "priority 0 is the idle thread's");
     let new = {
         // Until it is queued, nobody else may see the new thread.
         let _interrupts = InterruptsOff::new();
-        let new = obj::create(
-            obj::kernel_quota(),
-            Thread::new(name, priority, ThreadState::Ready, TIMESLICE_TICKS),
-        )?;
-        switch::prepare(new.index() as usize, entry, arg);
+        let new = obj::create(obj::kernel_quota(), thread)?;
+        switch::prepare(new.index() as usize, entry, arg, space);
         let mut scheduler = SCHEDULER.lock();
         scheduler.make_ready(new, false);
         scheduler.threads += 1;
@@ -217,8 +254,25 @@ pub fn spawn(
     Ok(new)
 }
 
+/// Names the running thread in messages: its name and slot.
+pub fn current_description() -> impl fmt::Display {
+    let current = SCHEDULER.lock().current.expect("sched: not initialized");
+    let name = thread(current, |t| t.name);
+    fmt::from_fn(move |f| write!(f, "{}#{}", name, current.index()))
+}
+
+/// Add to the running thread's debug output, logging each finished line.
+pub fn console_write(bytes: &[u8]) {
+    let current = SCHEDULER.lock().current.expect("sched: not initialized");
+    for &byte in bytes {
+        // The object lock is released before logging.
+        if let Some(line) = thread(current, |t| t.line.push(byte)) {
+            kinfo!("user: {}", line.as_str());
+        }
+    }
+}
+
 /// Let another thread of the same or higher priority run.
-#[cfg_attr(not(feature = "test-sched"), allow(dead_code))]
 pub fn yield_now() {
     let _interrupts = InterruptsOff::new();
     reschedule(Why::Yield);
@@ -269,7 +323,7 @@ pub fn wake(target: ObjRef) -> bool {
 }
 
 /// How many threads exist, the idle thread included.
-#[cfg(feature = "test-sched")]
+#[cfg(any(feature = "test-sched", user_tests))]
 pub fn thread_count() -> usize {
     SCHEDULER.lock().threads
 }
@@ -320,6 +374,9 @@ pub fn run_thread(entry: extern "C" fn(u64), arg: u64) -> ! {
 /// End the current thread.
 pub fn exit() -> ! {
     let _interrupts = InterruptsOff::new();
+    // While this thread still exists: if it was the last in its address
+    // space, that frees the space.
+    switch::release_space();
     reschedule(Why::Exit);
     unreachable!("an exited thread ran again");
 }

@@ -2,12 +2,12 @@
 
 use std::process::Command;
 
-use crate::{Result, cmd, kbuild::TARGET, root};
+use crate::{Result, cmd, kbuild::TARGET, root, userbuild};
 
 /// Crates built for the host (linted and unit-tested natively).
 const HOST_CRATES: &[&str] = &["aos-kcore", "xtask"];
 /// Crates built for the bare-metal target (linted for `TARGET`).
-const TARGET_CRATES: &[&str] = &["aos-kcore", "kernel"];
+const TARGET_CRATES: &[&str] = &["aos-kcore", "kernel", "test-user"];
 /// Kernel features gates build with. Each is linted on its own, since code
 /// behind a feature is invisible to the default build.
 const KERNEL_FEATURES: &[&str] = &[
@@ -21,11 +21,17 @@ const KERNEL_FEATURES: &[&str] = &[
     "test-heap",
     "test-timer",
     "test-sched",
+    "test-user",
+    "test-user-gp",
+    "test-isolation",
+    "test-badptr",
 ];
 
 pub fn check() -> Result {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut steps: Vec<(String, Command)> = Vec::new();
+    // The kernel's test features embed this program.
+    let test_user = userbuild::build_test_user()?;
 
     let mut fmt = Command::new(&cargo);
     fmt.args(["fmt", "--all", "--check"]);
@@ -50,12 +56,14 @@ pub fn check() -> Result {
         c.args([
             "clippy", "-q", "-p", krate, "--target", TARGET, "--", "-D", "warnings",
         ]);
+        c.env(userbuild::ENV, &test_user);
         steps.push((format!("clippy {krate} ({TARGET})"), c));
     }
     for feature in KERNEL_FEATURES {
         let mut c = Command::new(&cargo);
         c.args(["clippy", "-q", "-p", "kernel", "--target", TARGET])
             .args(["--features", feature, "--", "-D", "warnings"]);
+        c.env(userbuild::ENV, &test_user);
         steps.push((format!("clippy kernel +{feature}"), c));
     }
     for krate in HOST_CRATES {

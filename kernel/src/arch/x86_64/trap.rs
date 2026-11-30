@@ -1,7 +1,9 @@
 //! What happens after an entry stub: the trap frame and its dispatcher.
 //!
-//! Every CPU exception is fatal for now: dump the state and stop. (User-mode
-//! faults become messages in phase 2.7.) The timer is handled; see
+//! An exception in **user** mode kills the thread that caused it, and nothing
+//! else. (Phase 2.7 turns it into a message to a handler.) In the kernel an
+//! exception is a bug, except a fault while reading user memory: dump the
+//! state and stop. The timer is handled; see
 //! [`interrupts`](super::interrupts) for the vector map. Other vectors are
 //! logged and ignored. (No device interrupt is routed yet, so none of those
 //! needs an end-of-interrupt.)
@@ -11,7 +13,7 @@ use core::mem::{offset_of, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::qemu::{self, QemuExit};
-use super::{backtrace, cpu, idt, init, interrupts, kspace, tss};
+use super::{backtrace, cpu, idt, init, interrupts, kspace, tss, usercopy};
 use crate::log;
 
 /// The CPU state at the moment of the trap, as it sits on the stack. Field
@@ -53,6 +55,9 @@ const _: () = {
 };
 
 const PAGE_FAULT: u64 = 14;
+const NMI: u64 = idt::NMI as u64;
+const DOUBLE_FAULT: u64 = idt::DOUBLE_FAULT as u64;
+const MACHINE_CHECK: u64 = idt::MACHINE_CHECK as u64;
 
 /// (mnemonic, name) for exception vectors 0..32.
 fn exception_name(vector: u64) -> (&'static str, &'static str) {
@@ -112,7 +117,18 @@ pub extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
     const TIMER: u64 = interrupts::TIMER_VECTOR as u64;
     const SPURIOUS: u64 = interrupts::SPURIOUS_VECTOR as u64;
     match frame.vector {
-        0..32 => fatal_exception(frame),
+        // These report trouble with the machine or the kernel, whatever was
+        // running.
+        NMI | DOUBLE_FAULT | MACHINE_CHECK => fatal_exception(frame),
+        0..32 if frame.cs & 3 == 3 => user_fault(frame),
+        0..32 => match usercopy::fixup_for(frame.rip) {
+            // A user passed memory it can't read: the copy reports failure.
+            Some(fixup) if frame.vector == PAGE_FAULT => {
+                frame.rip = fixup;
+                return;
+            }
+            _ => fatal_exception(frame),
+        },
         TIMER => interrupts::on_timer(),
         // The LAPIC withdrew an interrupt. It expects no end-of-interrupt.
         SPURIOUS => {}
@@ -129,6 +145,25 @@ pub extern "C" fn trap_dispatch(frame: &mut TrapFrame) {
     if frame.rflags & cpu::RFLAGS_IF != 0 {
         crate::sched::preempt_point();
     }
+}
+
+/// A user thread broke a rule. Report it and end the thread. Interrupts are
+/// off, and since the thread was in user mode, no locks are held.
+fn user_fault(frame: &TrapFrame) -> ! {
+    // CR2 first: any later page fault would overwrite it.
+    let cr2 = cpu::read_cr2();
+    let (mnemonic, _) = exception_name(frame.vector);
+    let thread = crate::sched::current_description();
+    let (rip, error) = (frame.rip, frame.error_code);
+    if frame.vector == PAGE_FAULT {
+        kwarn!(
+            "user fault {mnemonic} rip={rip:#x} err={error:#x} {} cr2={cr2:#x} thread={thread}",
+            PageFaultError(error)
+        );
+    } else {
+        kwarn!("user fault {mnemonic} rip={rip:#x} err={error:#x} thread={thread}");
+    }
+    crate::sched::exit()
 }
 
 static IN_EXCEPTION: AtomicBool = AtomicBool::new(false);

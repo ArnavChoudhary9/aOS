@@ -9,6 +9,7 @@
 //! One lock covers all the slabs and quotas, so there is no lock order to get
 //! wrong between "charge the quota" and "take a slot".
 
+mod aspace;
 mod selftest;
 mod thread;
 mod types;
@@ -17,9 +18,10 @@ use aos_kcore::FRAME_SIZE;
 use aos_kcore::quota::{self, CreateError, ObjType, Owned, Quota, QuotaRef, RemoveError};
 use aos_kcore::slab::{ObjRef, Slab, Slot};
 
+pub use aspace::AddrSpace;
 pub use selftest::selftest;
-pub use thread::{BlockReason, Thread, ThreadState};
-pub use types::{AddrSpace, CapTable, Endpoint, IoPortRange, IrqHandler, Notification, Reply};
+pub use thread::{BlockReason, Thread, ThreadState, UserStart};
+pub use types::{CapTable, Endpoint, IoPortRange, IrqHandler, Notification, Reply};
 
 use crate::arch::x86_64::poolmem;
 use crate::mem::phys;

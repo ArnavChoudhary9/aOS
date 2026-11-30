@@ -118,8 +118,8 @@ What docs/phases/X.Y.md must cover beyond the standard sections.
 | 1.2 | [Kernel paging](phase-1.2-kernel-paging.md) | done |
 | 1.3 | [Kernel object slabs and quotas](phase-1.3-kobj-slabs.md) | done |
 | 1.4 | [ACPI, APIC, timer](phase-1.4-acpi-apic-timer.md) | done |
-| 1.5 | [Threads and scheduler](phase-1.5-threads-scheduler.md) | in review |
-| 1.6 | [Ring 3 and syscall entry](phase-1.6-ring3-syscall.md) | todo |
+| 1.5 | [Threads and scheduler](phase-1.5-threads-scheduler.md) | done |
+| 1.6 | [Ring 3 and syscall entry](phase-1.6-ring3-syscall.md) | in review |
 | 1.7 | [ELF loading, ASLR, bootinfo](phase-1.7-elf-aslr-bootinfo.md) | todo |
 | **M2** | **IPC and capabilities** | |
 | 2.1 | [ABI crate and syscall wrappers](phase-2.1-abi.md) | todo |

@@ -24,6 +24,8 @@ use crate::mem::phys;
 
 pub const PRESENT: u64 = 1 << 0;
 pub const WRITABLE: u64 = 1 << 1;
+/// User mode may use the page. Needed on every level of the walk.
+pub const USER: u64 = 1 << 2;
 /// With `CACHE_DISABLE`, selects uncached (PAT entry 3) for device registers.
 pub const WRITE_THROUGH: u64 = 1 << 3;
 pub const CACHE_DISABLE: u64 = 1 << 4;
@@ -43,6 +45,8 @@ pub enum MapError {
     NotAligned,
     AlreadyMapped,
     OutOfMemory,
+    /// Not an address a user mapping may have.
+    NotUser,
 }
 
 /// Where a virtual address leads.
@@ -66,6 +70,24 @@ const fn shift(level: u32) -> u32 {
 
 const fn index(vaddr: u64, level: u32) -> u64 {
     (vaddr >> shift(level)) & (ENTRIES - 1)
+}
+
+/// Free the table at `table`, which is at `level` (1 = PT), with everything
+/// under it. Only for user tables, which hold no 2 MiB pages.
+fn free_tree(table: u64, level: u32) {
+    for i in 0..ENTRIES {
+        let entry = read_entry(table, i);
+        if entry & PRESENT == 0 {
+            continue;
+        }
+        assert!(entry & HUGE == 0, "a large page in user memory");
+        if level > 1 {
+            free_tree(entry & ADDRESS_MASK, level - 1);
+        } else {
+            phys::free_frames(entry & ADDRESS_MASK, 1);
+        }
+    }
+    phys::free_frames(table, 1);
 }
 
 /// A fresh, zeroed table frame.
@@ -121,8 +143,38 @@ impl PageTables {
         Ok(())
     }
 
-    /// The table at `level - 1` under `table`, created if missing.
-    fn child(&mut self, table: u64, i: u64) -> Result<u64, MapError> {
+    /// Make this table's upper half the same as `kernel`'s. Both then share
+    /// every table below those entries.
+    pub(super) fn share_kernel_half(&mut self, kernel: PageTables) {
+        for i in KERNEL_HALF..ENTRIES {
+            let entry = read_entry(kernel.root, i);
+            // A user bit here would open the whole 512 GiB to user mode,
+            // subject to the leaves.
+            assert!(entry & USER == 0, "kernel mapping marked for user mode");
+            // SAFETY: the kernel's own mappings, which every address space
+            // must have, at the same addresses.
+            unsafe { write_entry(self.root, i, entry) };
+        }
+    }
+
+    /// Free everything the lower half leads to, and the PML4 itself.
+    ///
+    /// # Safety
+    /// Every page and table below the lower half must belong to these tables
+    /// alone, and no CPU may be using them.
+    pub(super) unsafe fn free_user_half(&mut self) {
+        for i in 0..KERNEL_HALF {
+            let entry = read_entry(self.root, i);
+            if entry & PRESENT != 0 {
+                free_tree(entry & ADDRESS_MASK, 3);
+            }
+        }
+        phys::free_frames(self.root, 1);
+    }
+
+    /// The table at `level - 1` under `table`, created if missing. `access`
+    /// is `USER` for the lower half, else 0.
+    fn child(&mut self, table: u64, i: u64, access: u64) -> Result<u64, MapError> {
         let entry = read_entry(table, i);
         if entry & PRESENT != 0 {
             if entry & HUGE != 0 {
@@ -131,10 +183,10 @@ impl PageTables {
             return Ok(entry & ADDRESS_MASK);
         }
         let new = new_table()?;
-        // Intermediate entries allow everything; the leaf decides. (User
-        // mappings will need the USER bit here too, phase 1.6.)
+        // Intermediate entries allow everything their half may have; the
+        // leaf decides.
         // SAFETY: points an empty slot at an empty table.
-        unsafe { write_entry(table, i, new | PRESENT | WRITABLE) };
+        unsafe { write_entry(table, i, new | PRESENT | WRITABLE | access) };
         Ok(new)
     }
 
@@ -151,9 +203,15 @@ impl PageTables {
         if !vaddr.is_multiple_of(size) || !phys.is_multiple_of(size) {
             return Err(MapError::NotAligned);
         }
+        let lower_half = index(vaddr, 4) < KERNEL_HALF;
+        assert!(
+            flags & USER == 0 || lower_half,
+            "user access to kernel address {vaddr:#x}"
+        );
+        let access = if lower_half { flags & USER } else { 0 };
         let mut table = self.root;
         for level in ((leaf_level + 1)..=4).rev() {
-            table = self.child(table, index(vaddr, level))?;
+            table = self.child(table, index(vaddr, level), access)?;
         }
         let i = index(vaddr, leaf_level);
         if read_entry(table, i) & PRESENT != 0 {

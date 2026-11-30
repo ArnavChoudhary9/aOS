@@ -31,3 +31,8 @@ test-stack-overflow = []
 test-heap = []
 test-timer = []
 test-sched = []
+# These embed apps/test-user (see build.rs).
+test-user = []
+test-user-gp = []
+test-isolation = []
+test-badptr = []

@@ -25,6 +25,7 @@ pub mod poolmem;
 pub mod port;
 pub mod qemu;
 pub mod switch;
+pub mod syscall;
 #[cfg(any(
     feature = "test-pf",
     feature = "test-df",
@@ -39,3 +40,5 @@ pub mod testing;
 pub mod trap;
 pub mod tss;
 pub mod uart;
+pub mod usercopy;
+pub mod uspace;

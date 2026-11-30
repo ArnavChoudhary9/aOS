@@ -24,7 +24,10 @@ mod sched;
 #[cfg(feature = "test-sched")]
 mod sched_test;
 mod sync;
+mod syscall;
 mod time;
+#[cfg(user_tests)]
+mod user_test;
 
 use arch::x86_64::{
     boot::BootInfo,
@@ -155,6 +158,8 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
 
     #[cfg(feature = "test-sched")]
     sched_test::run();
+    #[cfg(user_tests)]
+    user_test::run();
 
     // Under the gate harness (`cargo xtask gate`), end QEMU with a status
     // instead of halting forever.

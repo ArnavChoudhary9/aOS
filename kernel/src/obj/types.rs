@@ -4,9 +4,6 @@
 
 use aos_kcore::quota::QuotaRef;
 
-/// Filled in by phase 1.6.
-pub struct AddrSpace;
-
 /// Filled in by phase 2.3.
 pub struct Endpoint;
 
