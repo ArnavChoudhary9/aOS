@@ -15,6 +15,8 @@ aos-kcore = { path = "../libs/aos-kcore" }
 # 0.5.0 speaks Limine base revision 3, which Limine v12 still supports on x86_64.
 limine = "=0.5.0"
 # Spinlock around the UARTs (and, from 0.4, the kernel's SpinLock type).
+# The kernel heap's allocator; our own lock wraps it (no default features).
+linked_list_allocator = { version = "=0.10.6", default-features = false }
 spin = { version = "=0.12.3", default-features = false, features = ["spin_mutex"] }
 
 [features]
@@ -23,3 +25,7 @@ test-panic = []
 test-pf = []
 test-df = []
 test-int = []
+test-wp = []
+test-nx = []
+test-stack-overflow = []
+test-heap = []

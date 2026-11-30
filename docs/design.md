@@ -497,6 +497,10 @@ Recorded by the phase that made them.
 | 1.1 | The pool/free-RAM split and the `FreeRam` type live in `aos-kcore` (the spec put the type in `kernel/src/mem/mod.rs`) | So the split is host-tested |
 | 1.1 | `usable` in the `mem:` log line means usable RAM at or above 1 MiB, so `usable = pool + free_ram` | Low memory is never handed out |
 | 1.1 | The kernel has `#![deny(unsafe_code)]`, allowed only for `arch/`; `init_boot_cpu` became a safe function | The compiler now enforces the `unsafe` rule, which had been broken since 0.4 |
+| 1.2 | The direct map covers only RAM, not every memory-map entry; the kernel image is read-only in it | "All entries" includes ~12 GB of device space mapped as cached memory; a writable alias would defeat read-only kernel code |
+| 1.2 | Kernel stack and heap regions are at fixed addresses (`0xffff_c000…`, `0xffff_d000…`) | Simple for now; only the image and direct map are randomized |
+| 1.2 | Bootloader memory is reclaimed in 1.2; everything still needed from Limine is copied in `kmain` | Reclaiming is only safe if no references remain |
+| 1.2 | The heap implements `GlobalAlloc` itself over `linked_list_allocator::Heap` (0.10.6) with the kernel `SpinLock`, not `LockedHeap` | All kernel locks must also disable interrupts |
 
 ### Host prerequisites
 

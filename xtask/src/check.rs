@@ -10,7 +10,16 @@ const HOST_CRATES: &[&str] = &["aos-kcore", "xtask"];
 const TARGET_CRATES: &[&str] = &["aos-kcore", "kernel"];
 /// Kernel features gates build with. Each is linted on its own, since code
 /// behind a feature is invisible to the default build.
-const KERNEL_FEATURES: &[&str] = &["test-panic", "test-pf", "test-df", "test-int"];
+const KERNEL_FEATURES: &[&str] = &[
+    "test-panic",
+    "test-pf",
+    "test-df",
+    "test-int",
+    "test-wp",
+    "test-nx",
+    "test-stack-overflow",
+    "test-heap",
+];
 
 pub fn check() -> Result {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());

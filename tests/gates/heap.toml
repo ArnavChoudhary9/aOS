@@ -1,0 +1,18 @@
+# Phase 1.2: the kernel heap works, and dropped memory is returned.
+name = "heap"
+timeout = "30s"
+
+[kernel]
+features = ["test-heap"]
+
+[[expect]]
+re = 'INFO  kernel: heap: 4096 KiB ready$'
+
+[[expect]]
+re = 'INFO  kernel: test-heap: 100000 items, sum=4999950000, \d+ bytes in use$'
+
+[[expect]]
+re = 'INFO  kernel: test-heap: ok$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'

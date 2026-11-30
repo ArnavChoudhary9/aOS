@@ -29,9 +29,11 @@ SECTIONS
 
     /* Limine scans this region for requests between the two markers. */
     .limine_requests : {
+        __requests_start = .;
         KEEP(*(.requests_start_marker))
         KEEP(*(.requests))
         KEEP(*(.requests_end_marker))
+        __requests_end = .;
     } :limine_requests
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
@@ -43,6 +45,7 @@ SECTIONS
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .rodata : {
+        __rodata_start = .;
         *(.rodata .rodata.*)
     } :rodata
     /* Dynamic-linking metadata must sit inside a PT_LOAD: Limine reads the
@@ -52,9 +55,11 @@ SECTIONS
     .gnu.hash : { *(.gnu.hash) } :rodata
     .hash     : { *(.hash) }     :rodata
     .rela.dyn : { *(.rela.dyn .rela.*) } :rodata
+    __rodata_end = .;
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .data : {
+        __data_start = .;
         *(.data .data.*)
     } :data
     .got : { *(.got .got.*) } :data
@@ -64,6 +69,7 @@ SECTIONS
         *(COMMON)
     } :data
 
+    __data_end = .;
     __kernel_end = .;
 
     /DISCARD/ : {

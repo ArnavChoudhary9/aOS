@@ -2,6 +2,8 @@
 
 use core::arch::asm;
 
+/// Extended feature enables (syscall, no-execute).
+pub const IA32_EFER: u32 = 0xC000_0080;
 /// The GS segment base in use now.
 pub const IA32_GS_BASE: u32 = 0xC000_0101;
 /// The value `swapgs` exchanges with the GS base.

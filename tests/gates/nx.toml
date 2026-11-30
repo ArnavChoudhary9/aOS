@@ -1,0 +1,13 @@
+# Phase 1.2: data cannot be executed.
+name = "nx"
+expect_exit = "failure"
+timeout = "20s"
+
+[kernel]
+features = ["test-nx"]
+
+[[expect]]
+re = 'ERROR kernel: EXCEPTION #PF \(14\) page fault: err=0x11 \[protection read kernel instruction-fetch\] cr2=0xffffffff[0-9a-f]{8}$'
+
+[[reject]]
+re = 'nested exception|PANIC|boot finished'
