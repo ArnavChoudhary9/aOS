@@ -1,0 +1,19 @@
+# Phase 1.1: the kernel reads the memory map, carves out its pool, and the
+# pool's frame allocator passes its boot self-check.
+name = "mem"
+timeout = "20s"
+
+[[expect]]
+re = 'INFO  kernel: mem: map 0x[0-9a-f]+\.\.0x[0-9a-f]+ +\d+ KiB usable$'
+
+[[expect]]
+re = 'INFO  kernel: mem: map ram=\d+ KiB hhdm=0xffff[0-9a-f]{12}$'
+
+[[expect]]
+re = 'INFO  kernel: mem: usable=\d+ KiB pool=\d+ KiB free_ram=\d+ KiB$'
+
+[[expect]]
+re = 'INFO  kernel: mem: selftest ok \(\d+ frames free\)$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'

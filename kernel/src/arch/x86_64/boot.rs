@@ -21,11 +21,11 @@ static BASE_REVISION: BaseRevision = BaseRevision::with_revision(3);
 
 #[used]
 #[unsafe(link_section = ".requests")]
-static HHDM: HhdmRequest = HhdmRequest::new();
+pub(super) static HHDM: HhdmRequest = HhdmRequest::new();
 
 #[used]
 #[unsafe(link_section = ".requests")]
-static MEMMAP: MemoryMapRequest = MemoryMapRequest::new();
+pub(super) static MEMMAP: MemoryMapRequest = MemoryMapRequest::new();
 
 #[used]
 #[unsafe(link_section = ".requests")]

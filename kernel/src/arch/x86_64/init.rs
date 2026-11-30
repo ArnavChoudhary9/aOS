@@ -1,8 +1,8 @@
 //! Bringing up this CPU's tables, in the one order that works.
 
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-use super::{gdt, idt, msr, percpu, tss};
+use super::{cpu, gdt, idt, msr, percpu, tss};
 
 static GDT: gdt::Gdt = gdt::Gdt::new();
 static TSS: tss::CpuTss = tss::CpuTss::new();
@@ -19,9 +19,19 @@ pub fn boot_tss() -> &'static tss::Tss {
 /// Load the GDT, TSS, per-CPU data and IDT for the boot CPU, logging and
 /// verifying each step.
 ///
-/// # Safety
-/// Call exactly once, on the boot CPU, with interrupts disabled.
-pub unsafe fn init_boot_cpu() {
+/// Interrupts are disabled and stay that way.
+///
+/// # Panics
+/// If called a second time.
+pub fn init_boot_cpu() {
+    static CALLED: AtomicBool = AtomicBool::new(false);
+    assert!(
+        !CALLED.swap(true, Ordering::SeqCst),
+        "CPU initialized twice"
+    );
+    // Only the boot CPU runs kernel code so far.
+    cpu::disable_interrupts();
+
     // SAFETY: single call (caller's contract), before the TSS is loaded.
     let tss = unsafe { TSS.init() };
     // SAFETY: single call on the only CPU, interrupts disabled; `GDT` and
