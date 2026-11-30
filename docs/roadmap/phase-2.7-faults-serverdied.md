@@ -22,6 +22,7 @@ Faults become messages. When a user thread faults, the kernel suspends it and se
 - Kernel-mode faults are still fatal (a panic dump). Only CPL3 faults become messages.
 - Thread exit while holding Reply caps → the same ServerDied path.
 - This is the single mechanism memsrv (pager) and supervisors build on. Keep it small and well commented.
+- **From 1.6:** `trap::user_fault` is where a user exception now kills the thread. NMI, #DF and #MC stay fatal. Delivering the fault needs copying *to* user memory, which `arch::usercopy` doesn't do yet.
 
 ## Out of scope
 

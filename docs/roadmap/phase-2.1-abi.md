@@ -21,6 +21,7 @@ A single `aos-abi` crate defines everything the kernel and userspace must agree 
 - All types are `#[repr(C)]` or `#[repr(transparent)]` with explicit sizes. No `usize` in any ABI struct.
 - Clear the kernel's own copies of user registers that aren't return values before sysret (see 1.6).
 - **From 1.3:** `ObjType` already exists in `libs/aos-kcore/src/quota.rs`, and quota arrays are indexed by its values. Define it once: move it to `aos-abi` and re-export it, and keep the values dense from 0.
+- **From 1.6:** system calls are dispatched in `kernel/src/syscall.rs` from RAX, RDI and RSI. `syscall::handle` (arch) zeroes RDI, RSI, RDX and R8–R10 on return, so message registers need that changed. Keep every register that isn't a result either preserved or zeroed.
 
 ## Out of scope
 

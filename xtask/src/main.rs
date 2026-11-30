@@ -11,6 +11,7 @@ mod limine;
 mod qemu;
 mod run;
 mod symbolize;
+mod userbuild;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

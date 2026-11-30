@@ -3,7 +3,7 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use super::kspace::KernelStack;
-use super::{cpu, gdt, idt, msr, percpu, tss};
+use super::{cpu, gdt, idt, msr, percpu, syscall, tss};
 
 static GDT: gdt::Gdt = gdt::Gdt::new();
 static TSS: tss::CpuTss = tss::CpuTss::new();
@@ -100,5 +100,8 @@ pub fn init_boot_cpu() {
     // SAFETY: single call, interrupts disabled, GDT and TSS loaded above.
     unsafe { idt::load() };
     kinfo!("idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3");
+    // SAFETY: single call, after this CPU's GDT and per-CPU data.
+    unsafe { syscall::init() };
+    kinfo!("syscall: enabled");
     READY.store(true, Ordering::SeqCst);
 }

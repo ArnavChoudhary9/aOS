@@ -23,6 +23,7 @@ Memory is controlled by capabilities. The kernel hands rootsrv **Frame** capabil
 - Large mappings: map loops over 4 KiB pages. 2 MiB pages are a later optimization.
 - Record `cap_info` in the decision log if the design doc doesn't list it.
 - **From 1.3:** Frame objects need an `ObjType` variant and a row in the `slabs!` table (`kernel/src/obj/mod.rs`). `Quota` already has `charge_pt_pages`.
+- **From 1.6:** `UserSpace` owns every page it maps: dropping it frees all leaf frames into the kernel pool (`PageTables::free_user_half`). Mappings of Frame capabilities must not be freed that way. User memory and page tables are also charged to no quota yet.
 
 ## Out of scope
 

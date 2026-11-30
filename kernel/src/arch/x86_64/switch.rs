@@ -10,17 +10,21 @@
 //!   ever resumed twice, or while it is running;
 //! - a context becomes suspended only by being prepared afresh, or by being
 //!   switched away from, which saves it;
-//! - switching requires interrupts off and no lock held.
+//! - switching requires interrupts off and no lock held;
+//! - a context that runs user code holds an `Arc` to its address space, so
+//!   the page tables in CR3 can't be freed under it.
 //!
 //! What remains the scheduler's job is *which* thread to run.
 
+use alloc::sync::Arc;
 use core::arch::{asm, naked_asm};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::kspace::{self, KernelStack};
 use super::percpu::percpu;
+use super::uspace::UserSpace;
 use super::{cpu, init, interrupts, poolmem};
-use crate::sync::{self, SpinLock};
+use crate::sync::{self, InterruptsOff, SpinLock};
 
 /// Each thread's kernel stack: 16 KiB, with a guard page below.
 const STACK_PAGES: u64 = 4;
@@ -67,6 +71,8 @@ struct Context {
     /// Mapped the first time the slot is used, then reused by every later
     /// thread in it.
     stack: Option<KernelStack>,
+    /// `None` for a thread that stays in the kernel.
+    space: Option<Arc<UserSpace>>,
     fx: FxArea,
 }
 
@@ -76,6 +82,7 @@ impl Context {
             state: State::Empty,
             rsp: 0,
             stack: None,
+            space: None,
             fx: FxArea::CLEAN,
         }
     }
@@ -132,12 +139,12 @@ pub fn adopt_current(slot: usize) {
 }
 
 /// Set up `slot` so that the first switch to it calls `entry(arg)` on the
-/// slot's own stack, with interrupts enabled. Whatever the slot held before
-/// is discarded and will never run again.
+/// slot's own stack, with interrupts enabled, in the address space `space`.
+/// Whatever the slot held before is discarded and will never run again.
 ///
 /// # Panics
 /// If `slot` is the one running, or the pool can't supply a stack.
-pub fn prepare(slot: usize, entry: extern "C" fn(u64), arg: u64) {
+pub fn prepare(slot: usize, entry: extern "C" fn(u64), arg: u64, space: Option<Arc<UserSpace>>) {
     // Mapping a stack takes other locks, so do it outside the table's.
     let stack = with_table(|t| {
         assert!(
@@ -164,13 +171,43 @@ pub fn prepare(slot: usize, entry: extern "C" fn(u64), arg: u64) {
     // SAFETY: the top of a mapped stack that no code is running on: the slot
     // was not current, and is `Empty` while the table lock is released.
     unsafe { (rsp as *mut [u64; 8]).write(frame) };
-    with_table(|t| {
+    let previous = with_table(|t| {
         let context = &mut t.contexts[slot];
         context.rsp = rsp;
         context.stack = Some(stack);
         context.fx = FxArea::CLEAN;
         context.state = State::Suspended;
+        core::mem::replace(&mut context.space, space)
     });
+    // Dropping the last reference frees memory, which takes other locks.
+    drop(previous);
+}
+
+/// Give up the running thread's address space, moving to the kernel's own
+/// tables first. If this was the last reference, the space is freed.
+pub fn release_space() {
+    let space = {
+        let _interrupts = InterruptsOff::new();
+        let space = with_table(|t| {
+            let current = t.current.expect("release_space before adopt_current");
+            t.contexts[current].space.take()
+        });
+        // The context no longer has one, so no later switch brings it back.
+        load_space(None);
+        space
+    };
+    drop(space);
+}
+
+/// Make `space` (or just the kernel) the one the CPU translates with.
+fn load_space(space: Option<&UserSpace>) {
+    let root = space.map_or_else(|| kspace::tables().root(), UserSpace::root);
+    if cpu::read_cr3() != root {
+        // SAFETY: every address space maps the kernel identically, so the
+        // running code, stack and data stay where they are. A user space is
+        // kept alive by the context that is about to run on it.
+        unsafe { cpu::write_cr3(root) };
+    }
 }
 
 /// Suspend the current context and continue the one in slot `to`. Returns
@@ -181,7 +218,7 @@ pub fn prepare(slot: usize, entry: extern "C" fn(u64), arg: u64) {
 pub fn switch(to: usize) {
     assert!(!cpu::interrupts_enabled(), "switch with interrupts on");
     assert_eq!(sync::locks_held(), 0, "switch with a lock held");
-    let (previous, next, stack_top) = with_table(|t| {
+    let (previous, next, stack_top, root) = with_table(|t| {
         let from = t.current.expect("switch before adopt_current");
         let state = t.contexts[to].state;
         assert!(
@@ -193,10 +230,15 @@ pub fn switch(to: usize) {
         t.current = Some(to);
         // 0 for the boot context, which never enters user mode.
         let stack_top = t.contexts[to].stack.as_ref().map_or(0, KernelStack::top);
+        let root = t.contexts[to].space.clone();
         let base = t.contexts.as_mut_ptr();
         // SAFETY: both indices were bounds-checked above.
-        unsafe { (base.add(from), base.add(to), stack_top) }
+        unsafe { (base.add(from), base.add(to), stack_top, root) }
     });
+    // The kernel half is the same everywhere, so this can happen before the
+    // stacks change over. `to`'s own reference keeps the space alive.
+    load_space(root.as_deref());
+    drop(root);
     SWITCHES.fetch_add(1, Ordering::Relaxed);
     // Where the CPU goes when it next enters from user mode (phase 1.6).
     init::set_kernel_stack(stack_top);

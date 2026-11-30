@@ -1,0 +1,39 @@
+# Phase 1.6, closing M1: two user threads, each in its own address space, are
+# preempted into turns. The user program itself checks that registers survive
+# system calls, that each has its own memory, and that hostile CPU flags don't
+# hurt the kernel; the kernel checks that nothing leaks.
+name = "m1"
+timeout = "60s"
+
+[kernel]
+features = ["test-user"]
+
+[[expect]]
+re = 'INFO  kernel: user: thread 1 started$'
+
+[[expect]]
+re = 'INFO  kernel: user: u1: \d$'
+
+[[expect]]
+re = 'INFO  kernel: user: u2: \d$'
+
+[[expect]]
+re = 'INFO  kernel: user: u1: \d$'
+
+[[expect]]
+re = 'INFO  kernel: user: u2: \d$'
+
+[[expect]]
+re = 'INFO  kernel: user: u1: 9$'
+
+[[expect]]
+re = 'INFO  kernel: user: flags: the kernel survived DF, NT and AC$'
+
+[[expect]]
+re = 'INFO  kernel: m1: done$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
+
+[[reject]]
+re = 'BAD|user fault'

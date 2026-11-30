@@ -27,6 +27,8 @@ The kernel loads the first real user program, rootsrv, as an ELF from a Limine m
 - The bss part of a segment (`p_memsz > p_filesz`) must be zero-filled.
 - Entropy: CPUID.01H:ECX bit 30 means RDRAND is present. Retry up to 10 times when CF=0. Mix in `boot_seed`, which comes from RDRAND at boot or from TSC jitter.
 - Keep the ELF section headers and `.symtab` in service binaries (not stripped), because crash reports symbolize from them in 4.4.
+- **From 1.6:** `UserSpace::map_new_page` maps one page with `Read`, `ReadWrite` or `ReadExecute` (there is no writable-and-executable choice, so add one or refuse such segments). `sched::spawn_user` takes an `AddrSpace` object and a `UserStart`. Don't lose the isolation tests when retiring the flat test blob: `m1*` gates check protections that must keep being checked, so port `apps/test-user` rather than deleting its modes. Their "kernel address" must be a mapped one (see `user_test.rs`).
+- **From 1.6, matters for ASLR/KASLR:** user code can read kernel addresses with `sidt`/`sgdt`, so KASLR doesn't hide anything from it until `CR4.UMIP` is set (a stretch goal in M12).
 
 ## Out of scope
 

@@ -1,0 +1,41 @@
+# Phase 1.6: user code can't read kernel memory, change its own code or
+# read-only data, run its stack, use a null pointer, fake an interrupt or touch I/O ports. Each try
+# kills only the thread that made it.
+name = "m1-isolation"
+timeout = "60s"
+
+[kernel]
+features = ["test-isolation"]
+
+# The threads run in this order. err: 5 = user read of a protected page,
+# 7 = user write, 0x15 = user instruction fetch, 4 = user read, not mapped.
+[[expect]]
+re = 'WARN  kernel: user fault #PF rip=0x40[0-9a-f]{4} err=0x5 \[protection read user\] cr2=0xffffffff[0-9a-f]{8} thread=read-kernel#\d+$'
+
+[[expect]]
+re = 'WARN  kernel: user fault #PF rip=0x40[0-9a-f]{4} err=0x7 .*cr2=0x400000 thread=write-code#\d+$'
+
+[[expect]]
+re = 'WARN  kernel: user fault #PF rip=0x7ffe[0-9a-f]{4} err=0x15 .* thread=execute-stack#\d+$'
+
+[[expect]]
+re = 'WARN  kernel: user fault #PF rip=0x40[0-9a-f]{4} err=0x4 .*cr2=0x0 thread=read-null#\d+$'
+
+# `int 0x20` from ring 3: the gate's privilege level forbids it.
+[[expect]]
+re = 'WARN  kernel: user fault #GP rip=0x40[0-9a-f]{4} err=0x102 thread=fake-interrupt#\d+$'
+
+[[expect]]
+re = 'WARN  kernel: user fault #GP rip=0x40[0-9a-f]{4} err=0x0 thread=port-output#\d+$'
+
+[[expect]]
+re = 'WARN  kernel: user fault #PF rip=0x40[0-9a-f]{4} err=0x7 .*cr2=0x500000 thread=write-read-only#\d+$'
+
+[[expect]]
+re = 'INFO  kernel: isolation: done, all forbidden accesses stopped, no memory lost$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
+
+[[reject]]
+re = 'BAD|EXCEPTION|a forbidden instruction'

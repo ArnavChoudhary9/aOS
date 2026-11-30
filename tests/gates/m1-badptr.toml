@@ -1,0 +1,29 @@
+# Phase 1.6: system calls refuse pointers that aren't the caller's readable
+# memory, with an error and no kernel fault.
+name = "m1-badptr"
+timeout = "30s"
+
+[kernel]
+features = ["test-badptr"]
+
+[[expect]]
+re = 'INFO  kernel: syscall: debug_puts: EFAULT for 8 bytes at 0xffffffff[0-9a-f]{8}$'
+
+# Unmapped: caught by the page-fault fixup, not by the range check.
+[[expect]]
+re = 'INFO  kernel: syscall: debug_puts: EFAULT for 8 bytes at 0x10000000$'
+
+[[expect]]
+re = 'INFO  kernel: syscall: debug_puts: EFAULT for 8 bytes at 0x600ffc$'
+
+[[expect]]
+re = 'INFO  kernel: user: badptr: all refused$'
+
+[[expect]]
+re = 'INFO  kernel: badptr: done$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
+
+[[reject]]
+re = 'BAD|user fault|EXCEPTION'

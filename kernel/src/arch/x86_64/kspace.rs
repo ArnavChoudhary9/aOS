@@ -212,6 +212,11 @@ fn with_tables<T>(f: impl FnOnce(&mut PageTables) -> T) -> T {
     f(TABLES.lock().as_mut().expect("paging not initialized"))
 }
 
+/// The kernel's page tables.
+pub(super) fn tables() -> PageTables {
+    with_tables(|t| *t)
+}
+
 /// Allocate `pages` pool frames and map them read-write at `vaddr`.
 fn map_new_frames(vaddr: u64, pages: u64) {
     for page in 0..pages {

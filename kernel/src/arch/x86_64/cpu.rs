@@ -93,6 +93,7 @@ macro_rules! control_register {
 }
 
 control_register!(read_cr0, write_cr0, "cr0");
+control_register!(read_cr3, write_cr3, "cr3");
 control_register!(read_cr4, write_cr4, "cr4");
 
 /// RFLAGS interrupt-enable flag.

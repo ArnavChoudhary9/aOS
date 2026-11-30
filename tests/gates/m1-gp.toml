@@ -1,0 +1,28 @@
+# Phase 1.6: a user thread that runs a privileged instruction is killed, and
+# the rest of the system carries on.
+name = "m1-gp"
+timeout = "60s"
+
+[kernel]
+features = ["test-user-gp"]
+
+[[expect]]
+re = 'INFO  kernel: user: gp: running cli$'
+
+[[expect]]
+re = 'WARN  kernel: user fault #GP rip=0x40[0-9a-f]{4} err=0x0 thread=gp#\d+$'
+
+[[expect]]
+re = 'INFO  kernel: user: u2: 0$'
+
+[[expect]]
+re = 'INFO  kernel: user: u2: 9$'
+
+[[expect]]
+re = 'INFO  kernel: m1-gp: done$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
+
+[[reject]]
+re = 'BAD|EXCEPTION'

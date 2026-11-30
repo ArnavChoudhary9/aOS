@@ -20,15 +20,67 @@ pub enum ThreadState {
     Blocked(#[allow(dead_code)] BlockReason),
 }
 
+/// Where a user thread begins.
+#[derive(Clone, Copy)]
+pub struct UserStart {
+    pub rip: u64,
+    pub rsp: u64,
+    /// Passed in RDI.
+    pub arg: u64,
+}
+
+const LINE: usize = 96;
+
+/// What a thread has written with `debug_putc` but not yet ended with a
+/// newline. Per thread, so threads can't garble each other's lines.
+#[derive(Clone, Copy)]
+pub struct LineBuffer {
+    bytes: [u8; LINE],
+    len: usize,
+}
+
+impl LineBuffer {
+    pub const fn new() -> Self {
+        LineBuffer {
+            bytes: [0; LINE],
+            len: 0,
+        }
+    }
+
+    /// Add one byte. Returns a finished line at a newline, or when full.
+    /// Anything but printable ASCII becomes `?`, so user output can't forge
+    /// kernel lines or control the terminal.
+    pub fn push(&mut self, byte: u8) -> Option<LineBuffer> {
+        if byte != b'\n' {
+            self.bytes[self.len] = if (b' '..=b'~').contains(&byte) {
+                byte
+            } else {
+                b'?'
+            };
+            self.len += 1;
+            if self.len < LINE {
+                return None;
+            }
+        }
+        Some(core::mem::replace(self, LineBuffer::new()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len]).expect("only ASCII is stored")
+    }
+}
+
 pub struct Thread {
     /// For people reading logs.
-    #[allow(dead_code)]
     pub name: &'static str,
     pub state: ThreadState,
     /// 0–255; higher runs first. 0 is the idle thread's.
     pub priority: u8,
     /// Ticks left in this turn.
     pub timeslice: u8,
+    /// `None` for a kernel thread.
+    pub user: Option<UserStart>,
+    pub line: LineBuffer,
 }
 
 impl Thread {
@@ -38,6 +90,8 @@ impl Thread {
             state,
             priority,
             timeslice,
+            user: None,
+            line: LineBuffer::new(),
         }
     }
 }

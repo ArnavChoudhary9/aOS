@@ -11,6 +11,7 @@ pub mod quota;
 pub mod runqueue;
 pub mod slab;
 pub mod time;
+pub mod user;
 
 /// Bytes in a physical page frame.
 pub const FRAME_SIZE: u64 = 4096;

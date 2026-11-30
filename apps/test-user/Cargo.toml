@@ -1,0 +1,10 @@
+[package]
+name = "test-user"
+description = "The user-mode test program embedded in test kernels (phase 1.6)"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "test-user"
+test = false
+bench = false

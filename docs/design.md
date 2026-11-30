@@ -512,6 +512,11 @@ Recorded by the phase that made them.
 | 1.5 | The run queue is a global behind a lock; the per-CPU struct holds only the current thread | Per-CPU fields are atomics; per-CPU queues belong to SMP |
 | 1.5 | A thread preempted by a higher priority goes to the front of its queue and keeps the rest of its turn | Interruptions don't shorten turns |
 | 1.5 | The kernel counts held spinlocks, and a context switch asserts none | Enforces the lock discipline instead of only documenting it |
+| 1.6 | `SFMASK` also clears **NT** and IOPL | A user-set NT survives into the kernel and faults its next `iretq`: any program could crash the system |
+| 1.6 | `STAR`'s user base includes RPL 3 | AMD CPUs don't set it on SS during `sysret` |
+| 1.6 | A system call that would return to a non-user address kills the thread; no `iretq` fallback | That `iretq` would also fault in ring 0, after `swapgs` |
+| 1.6 | Each thread context holds an `Arc` to its address space; CR3 is loaded from it at switch, and exit leaves the space before releasing it | Page tables can't be freed while in use |
+| 1.6 | `usercopy` has only a range-checked copy **from** user memory; `UserPtr<T>` and copy-to-user wait for a caller | No unused code |
 
 ### Host prerequisites
 
