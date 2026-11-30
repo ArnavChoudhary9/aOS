@@ -6,6 +6,8 @@
 pub mod directmap;
 pub mod frame;
 pub mod memmap;
+pub mod quota;
+pub mod slab;
 
 /// Bytes in a physical page frame.
 pub const FRAME_SIZE: u64 = 4096;

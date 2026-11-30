@@ -20,6 +20,7 @@ A single `aos-abi` crate defines everything the kernel and userspace must agree 
 - Flags bits: `NONBLOCK` (send/recv/wait fail with `WouldBlock` instead of blocking), `HAS_DEADLINE`.
 - All types are `#[repr(C)]` or `#[repr(transparent)]` with explicit sizes. No `usize` in any ABI struct.
 - Clear the kernel's own copies of user registers that aren't return values before sysret (see 1.6).
+- **From 1.3:** `ObjType` already exists in `libs/aos-kcore/src/quota.rs`, and quota arrays are indexed by its values. Define it once: move it to `aos-abi` and re-export it, and keep the values dense from 0.
 
 ## Out of scope
 

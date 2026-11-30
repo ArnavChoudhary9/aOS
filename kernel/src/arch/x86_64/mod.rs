@@ -14,6 +14,7 @@ pub mod msr;
 mod paging;
 pub mod percpu;
 pub mod physmem;
+pub mod poolmem;
 pub mod port;
 pub mod qemu;
 #[cfg(any(

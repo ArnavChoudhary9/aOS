@@ -1,8 +1,8 @@
 //! The kernel heap: enables `alloc` (`Box`, `Vec`, …) inside the kernel.
 //!
 //! A fixed 4 MiB from the kernel pool. Do not allocate in interrupt or
-//! exception handlers. Kernel objects will come from fixed slabs instead
-//! (phase 1.3).
+//! exception handlers. Kernel objects don't live here: they come from fixed
+//! slabs ([`crate::obj`]).
 
 use crate::arch::x86_64::global_heap::KernelHeap;
 use crate::arch::x86_64::kspace;

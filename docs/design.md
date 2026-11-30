@@ -501,6 +501,9 @@ Recorded by the phase that made them.
 | 1.2 | Kernel stack and heap regions are at fixed addresses (`0xffff_c000…`, `0xffff_d000…`) | Simple for now; only the image and direct map are randomized |
 | 1.2 | Bootloader memory is reclaimed in 1.2; everything still needed from Limine is copied in `kmain` | Reclaiming is only safe if no references remain |
 | 1.2 | The heap implements `GlobalAlloc` itself over `linked_list_allocator::Heap` (0.10.6) with the kernel `SpinLock`, not `LockedHeap` | All kernel locks must also disable interrupts |
+| 1.3 | `Slab` works on a borrowed `&mut [Slot<T>]`, not a raw memory region; one `arch` function (`pool_slice`) makes that slice from pool frames | The slab then has no `unsafe` and is tested on the host |
+| 1.3 | `ObjType` lives in `aos-kcore`, not `kernel/src/obj/` | Quotas are indexed by it; 2.1 may move it to `aos-abi` |
+| 1.3 | Object slabs may use at most 8 MiB, checked at compile time; one lock covers all slabs and quotas | Half the smallest pool; no lock order between a quota and a slab |
 
 ### Host prerequisites
 
