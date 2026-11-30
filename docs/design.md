@@ -494,6 +494,9 @@ Recorded by the phase that made them.
 | 0.5 | `trap_common` does **not** adjust RSP before calling Rust (the 0.5 spec said to subtract 8) | The CPU aligns RSP to 16 before pushing, and the 22-word frame is a multiple of 16, so subtracting 8 would misalign it |
 | 0.5 | `m0-df` forces a double fault with an unmapped RSP; the real stack-overflow case moves to 1.2 | It needs a guard page, which needs the kernel's own page tables |
 | 0.5 | `xtask check` lints each kernel feature (a test keeps the list equal to `kernel/Cargo.toml`); `build`, `image` and `run` accept `--features` | Feature-gated code was never linted, and the fault builds need to be runnable by hand |
+| 1.1 | The pool/free-RAM split and the `FreeRam` type live in `aos-kcore` (the spec put the type in `kernel/src/mem/mod.rs`) | So the split is host-tested |
+| 1.1 | `usable` in the `mem:` log line means usable RAM at or above 1 MiB, so `usable = pool + free_ram` | Low memory is never handed out |
+| 1.1 | The kernel has `#![deny(unsafe_code)]`, allowed only for `arch/`; `init_boot_cpu` became a safe function | The compiler now enforces the `unsafe` rule, which had been broken since 0.4 |
 
 ### Host prerequisites
 

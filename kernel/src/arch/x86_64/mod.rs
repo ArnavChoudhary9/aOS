@@ -10,6 +10,7 @@ pub mod idt;
 pub mod init;
 pub mod msr;
 pub mod percpu;
+pub mod physmem;
 pub mod port;
 pub mod qemu;
 #[cfg(any(feature = "test-pf", feature = "test-df", feature = "test-int"))]

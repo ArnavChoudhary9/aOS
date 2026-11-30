@@ -5,9 +5,9 @@ use std::process::Command;
 use crate::{Result, cmd, kbuild::TARGET, root};
 
 /// Crates built for the host (linted and unit-tested natively).
-const HOST_CRATES: &[&str] = &["xtask"];
+const HOST_CRATES: &[&str] = &["aos-kcore", "xtask"];
 /// Crates built for the bare-metal target (linted for `TARGET`).
-const TARGET_CRATES: &[&str] = &["kernel"];
+const TARGET_CRATES: &[&str] = &["aos-kcore", "kernel"];
 /// Kernel features gates build with. Each is linted on its own, since code
 /// behind a feature is invisible to the default build.
 const KERNEL_FEATURES: &[&str] = &["test-panic", "test-pf", "test-df", "test-int"];

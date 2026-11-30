@@ -7,11 +7,15 @@
 
 #![no_std]
 #![no_main]
+// `unsafe` lives only under `arch/`; the compiler enforces it.
+#![deny(unsafe_code)]
 
 // First, so its macros are in scope for every module below.
 #[macro_use]
 mod log;
+#[allow(unsafe_code)]
 mod arch;
+mod mem;
 mod panic;
 mod sync;
 mod time;
@@ -67,9 +71,9 @@ fn kernel_main(info: BootInfo) -> ! {
     }
     kdebug!("debug logging enabled");
 
-    // SAFETY: the only call, on the boot CPU; Limine entered the kernel with
-    // interrupts disabled and nothing has enabled them.
-    unsafe { init::init_boot_cpu() };
+    init::init_boot_cpu();
+    mem::phys::init();
+    mem::phys::selftest();
 
     #[cfg(feature = "test-panic")]
     test_panic();

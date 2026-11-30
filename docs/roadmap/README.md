@@ -112,9 +112,9 @@ What docs/phases/X.Y.md must cover beyond the standard sections.
 | 0.2 | [Gate harness](phase-0.2-gate-harness.md) | done |
 | 0.3 | [Kernel logging, panic, backtrace](phase-0.3-logging-panic-backtrace.md) | done |
 | 0.4 | [GDT, TSS, per-CPU](phase-0.4-gdt-tss-percpu.md) | done |
-| 0.5 | [IDT and exception stubs](phase-0.5-idt-exceptions.md) | in review |
+| 0.5 | [IDT and exception stubs](phase-0.5-idt-exceptions.md) | done |
 | **M1** | **Threads and ring 3** | |
-| 1.1 | [Physical memory](phase-1.1-physical-memory.md) | todo |
+| 1.1 | [Physical memory](phase-1.1-physical-memory.md) | in review |
 | 1.2 | [Kernel paging](phase-1.2-kernel-paging.md) | todo |
 | 1.3 | [Kernel object slabs and quotas](phase-1.3-kobj-slabs.md) | todo |
 | 1.4 | [ACPI, APIC, timer](phase-1.4-acpi-apic-timer.md) | todo |

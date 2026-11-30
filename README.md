@@ -10,11 +10,12 @@ The near-term goal is a QEMU virtual machine that boots to a shell, runs C progr
 
 ## Current status
 
-**Latest phase: [0.5 — IDT and exception stubs](docs/roadmap/phase-0.5-idt-exceptions.md)** · Completes milestone M0 (It boots)
+**Latest phase: [1.1 — Physical memory](docs/roadmap/phase-1.1-physical-memory.md)** · Milestone M1 (Threads and ring 3); M0 (It boots) is complete
 
 - **Boot:** the kernel boots under Limine at a random address on each boot (KASLR), and halts.
 - **Logging:** it logs to two serial ports. The console (your terminal) shows the boot line and any warnings; the full timestamped log goes to `target/aos-log.txt`.
 - **CPU setup:** the kernel installs its own segment table (GDT), task state segment with separate stacks for critical faults (TSS), and per-CPU data, and checks each one at boot.
+- **Memory:** the kernel reads the machine's memory map, reserves a pool for itself (16–64 MiB), and records the rest as free RAM for userspace later.
 - **CPU exceptions:** a fault such as a page fault or double fault prints a decoded register dump and a backtrace, instead of silently resetting the machine.
 - **Panics:** a kernel panic prints its location and a backtrace, and `cargo xtask symbolize` turns that backtrace into function names and source lines.
 - **Debugging:** `cargo xtask gdb` attaches GDB with the kernel's symbols already loaded.
@@ -48,7 +49,7 @@ cargo xtask run
 
 The first run takes longer. It installs the pinned Rust toolchain (from `rust-toolchain.toml`) and downloads the Limine bootloader into `target/limine/`, checking its SHA-256.
 
-### What you should see (phase 0.5)
+### What you should see (phase 1.1)
 
 In your terminal (COM1, the console):
 
@@ -71,6 +72,12 @@ In `target/aos-log.txt` (COM2, the full log; watch it live with `tail -f target/
 [    37] INFO  kernel: tss: loaded ist1=0xffffffff9a965190 ist2=0xffffffff9a969190 ist3=0xffffffff9a96d190
 [    46] INFO  kernel: percpu: cpu0 self=0xffffffff9a96daf0 ok
 [    53] INFO  kernel: idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3
+[    68] INFO  kernel: mem: map 0x0000001000..0x000007e000      500 KiB bootloader-reclaimable
+...
+[   188] INFO  kernel: mem: map ram=523764 KiB hhdm=0xffff90a100000000
+[   194] INFO  kernel: mem: pool at 0x100000..0x20c5000, 8133 frames, 1 used by its bitmap
+[   202] INFO  kernel: mem: usable=520540 KiB pool=32532 KiB free_ram=488008 KiB
+[   210] INFO  kernel: mem: selftest ok (8132 frames free)
 ```
 
 The `[ms]` timestamps are approximate until phase 1.4 calibrates the clock. To see a panic with a symbolized backtrace, run `cargo xtask gate panic`. To see a CPU exception dump, run `cargo xtask gate m0` (page fault) or `cargo xtask gate m0-df` (double fault):
@@ -98,6 +105,7 @@ Expected output:
 
 ```text
 gate console: PASS (0.4s)
+...
 kernel backtrace (symbolized):
   #0  0xffffffffc69bed5c __rustc::rust_begin_unwind (kernel/src/panic.rs:38)
   ...
@@ -145,13 +153,14 @@ To debug a normal randomized boot instead, run `cargo xtask run -- -s` (a GDB st
 
 ```text
 kernel/        the microkernel (Rust, no_std, x86_64-unknown-none, PIE)
+libs/          shared crates; aos-kcore is kernel logic tested on the host
 xtask/         build and test tooling: cargo xtask build | image | run | gate | check | symbolize | gdb
 boot/          limine.conf (later: services.toml)
 tests/gates/   automated phase checks, one TOML spec per gate
 docs/          design, roadmap, per-phase explainer notes
 ```
 
-Later phases add `libs/` (shared crates), `services/` (drivers and system services), `apps/` (shell and programs), and `c/` (C runtime and TinyCC). The [roadmap](docs/roadmap/README.md#status) tracks progress.
+Later phases add `services/` (drivers and system services), `apps/` (shell and programs), and `c/` (C runtime and TinyCC). The [roadmap](docs/roadmap/README.md#status) tracks progress.
 
 ## How development works
 
