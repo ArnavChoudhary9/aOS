@@ -3,6 +3,16 @@
 
 #[allow(unused_imports)]
 use core::arch::asm;
+#[cfg(feature = "test-timer")]
+use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+
+#[cfg(feature = "test-timer")]
+use aos_kcore::acpi::Madt;
+
+#[cfg(feature = "test-timer")]
+use super::{interrupts, ioapic, lapic, pit};
+#[cfg(feature = "test-timer")]
+use crate::time;
 
 /// `test-pf`: write to an address nothing maps.
 #[cfg(feature = "test-pf")]
@@ -92,4 +102,51 @@ pub fn overflow_stack(depth: u64) -> u64 {
     let local = core::hint::black_box([depth; 32]);
     // Using `local` after the call keeps this from becoming a loop.
     overflow_stack(depth + 1) + core::hint::black_box(local)[0]
+}
+
+/// The vector the routing test uses: set before its line is unmasked.
+#[cfg(feature = "test-timer")]
+static PIT_VECTOR: AtomicU8 = AtomicU8::new(0);
+#[cfg(feature = "test-timer")]
+static PIT_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(feature = "test-timer")]
+pub(super) fn pit_vector() -> u8 {
+    PIT_VECTOR.load(Ordering::SeqCst)
+}
+
+#[cfg(feature = "test-timer")]
+pub(super) fn on_pit_interrupt() {
+    PIT_INTERRUPTS.fetch_add(1, Ordering::SeqCst);
+    lapic::end_of_interrupt();
+}
+
+/// `test-timer`: route the PIT's interrupt (ISA IRQ 0) through the I/O APIC
+/// the way the MADT's overrides say, and receive ten of them.
+///
+/// # Panics
+/// If they don't arrive within a second.
+#[cfg(feature = "test-timer")]
+pub fn route_pit(madt: &Madt) {
+    const WANTED: u64 = 10;
+    let route = madt.isa_route(0);
+    let vector = u8::try_from(u32::from(interrupts::IRQ_VECTOR_BASE) + route.gsi)
+        .expect("GSI too large for a vector");
+    PIT_VECTOR.store(vector, Ordering::SeqCst);
+    pit::start_periodic_irq0();
+    ioapic::route(route, vector, lapic::id(), false);
+    let deadline = time::now_ns() + 1_000_000_000;
+    while PIT_INTERRUPTS.load(Ordering::SeqCst) < WANTED {
+        assert!(
+            time::now_ns() < deadline,
+            "ioapic: PIT interrupts on GSI {} never arrived",
+            route.gsi
+        );
+        core::hint::spin_loop();
+    }
+    ioapic::set_masked(route.gsi, true);
+    kinfo!(
+        "ioapic: isa irq 0 -> gsi {} -> vector {vector:#x}, {WANTED} interrupts received",
+        route.gsi
+    );
 }

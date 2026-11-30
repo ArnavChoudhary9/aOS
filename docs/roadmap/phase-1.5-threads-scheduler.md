@@ -21,6 +21,7 @@ The kernel can run several threads and preempt them on the timer. A Thread objec
 - Never hold a `SpinLock` across `switch_to`. Document the scheduler lock discipline in `sched.rs`.
 - A higher-priority thread becoming ready preempts immediately at the next interrupt return. Implement a `need_resched` flag checked on the IRQ exit path.
 - The kernel itself does not use SSE (soft-float target). The FX state belongs only to user threads, but saving it for kernel threads is harmless and keeps the code simple.
+- **From 1.4:** the tick enters at `interrupts::on_timer` (`kernel/src/arch/x86_64/interrupts.rs`), which takes no locks. Send the EOI before switching threads, or the next thread runs with the timer blocked. Interrupts are already on when boot reaches the scheduler, and the `hlt` loop at the end of `kernel_main_on_own_stack` is where the idle thread comes from.
 
 ## Out of scope
 

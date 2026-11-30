@@ -1,6 +1,7 @@
 //! x86_64 support: boot entry, CPU control, segmentation and per-CPU data,
-//! interrupts and exceptions, port I/O, UARTs, stack walking, QEMU exit.
+//! interrupts and exceptions, the interrupt controllers and timers, port I/O, UARTs, stack walking, QEMU exit.
 
+mod acpi;
 pub mod backtrace;
 pub mod boot;
 pub mod cpu;
@@ -9,11 +10,17 @@ pub mod gdt;
 pub mod global_heap;
 pub mod idt;
 pub mod init;
+pub mod interrupts;
+mod ioapic;
 pub mod kspace;
+mod lapic;
+mod mmio;
 pub mod msr;
 mod paging;
 pub mod percpu;
 pub mod physmem;
+mod pic;
+pub mod pit;
 pub mod poolmem;
 pub mod port;
 pub mod qemu;
@@ -23,7 +30,8 @@ pub mod qemu;
     feature = "test-int",
     feature = "test-wp",
     feature = "test-nx",
-    feature = "test-stack-overflow"
+    feature = "test-stack-overflow",
+    feature = "test-timer"
 ))]
 pub mod testing;
 pub mod trap;

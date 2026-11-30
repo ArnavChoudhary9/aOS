@@ -90,8 +90,17 @@ pub struct BootInfo {
     pub has_memmap: bool,
     pub has_modules: bool,
     pub has_framebuffer: bool,
-    pub has_rsdp: bool,
+    /// Physical address of the ACPI root pointer.
+    pub rsdp: Option<u64>,
     pub cmdline: &'static str,
+}
+
+/// The RSDP's physical address. Base revision 3 reports it that way; an
+/// address in the direct map is converted, in case a bootloader differs.
+fn rsdp_address() -> Option<u64> {
+    let address = RSDP.get_response()?.address() as u64;
+    let hhdm = HHDM.get_response().map_or(u64::MAX, |r| r.offset());
+    Some(address.checked_sub(hhdm).unwrap_or(address))
 }
 
 /// Kernel entry point, named by `ENTRY(kmain)` in `linker.ld`.
@@ -110,7 +119,7 @@ extern "C" fn kmain() -> ! {
         has_memmap: MEMMAP.get_response().is_some(),
         has_modules: MODULES.get_response().is_some(),
         has_framebuffer: FRAMEBUFFER.get_response().is_some(),
-        has_rsdp: RSDP.get_response().is_some(),
+        rsdp: rsdp_address(),
         cmdline: copy_cmdline(
             CMDLINE
                 .get_response()

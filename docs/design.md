@@ -504,6 +504,10 @@ Recorded by the phase that made them.
 | 1.3 | `Slab` works on a borrowed `&mut [Slot<T>]`, not a raw memory region; one `arch` function (`pool_slice`) makes that slice from pool frames | The slab then has no `unsafe` and is tested on the host |
 | 1.3 | `ObjType` lives in `aos-kcore`, not `kernel/src/obj/` | Quotas are indexed by it; 2.1 may move it to `aos-abi` |
 | 1.3 | Object slabs may use at most 8 MiB, checked at compile time; one lock covers all slabs and quotas | Half the smallest pool; no lock order between a quota and a slab |
+| 1.4 | The ACPI parser lives in `aos-kcore` and reads through a trait; `arch` copies table bytes through a one-page read-only window | The parser is then safe code, tested on the host, and the tables needn't be mapped |
+| 1.4 | The TSC is measured against the PIT first thing in boot; the cpuid estimate is gone | Log timestamps never change scale |
+| 1.4 | `wait_ticks` polls instead of halting, and boot waits for two ticks | A dead timer is reported, not slept on; a missing EOI still delivers the first tick |
+| 1.4 | Exactly one I/O APIC and xAPIC mode are supported | All q35 needs |
 
 ### Host prerequisites
 

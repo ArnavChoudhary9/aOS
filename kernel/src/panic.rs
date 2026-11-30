@@ -9,7 +9,7 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::arch::x86_64::{
-    backtrace,
+    backtrace, cpu,
     qemu::{self, QemuExit},
 };
 use crate::log;
@@ -18,6 +18,8 @@ static PANICKING: AtomicBool = AtomicBool::new(false);
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    // Nothing may interrupt the report. They stay off.
+    cpu::disable_interrupts();
     if PANICKING.swap(true, Ordering::SeqCst) {
         // Panicked while panicking (e.g. inside the backtrace): stop now.
         log::emergency(format_args!("double panic: {}", info.message()));

@@ -6,12 +6,14 @@
 //!                             except the kernel image's frames             R   NX
 //!   0xffff_c000_0000_0000   kernel stacks, one guard page below each       RW  NX
 //!   0xffff_d000_0000_0000   kernel heap                                    RW  NX
+//!   0xffff_e000_0000_0000   device registers, one page each      uncached  RW  NX
+//!   0xffff_e800_0000_0000   window for reading firmware tables             R   NX
 //!   0xffff_ffff_8xxx_xxxx   kernel image (KASLR)   .text                   R X
 //!                                                  .rodata                 R   NX
 //!                                                  .data .bss, requests    RW  NX
 //! ```
 //!
-//! The stack and heap bases are fixed (not randomized).
+//! The stack, heap, device and window bases are fixed (not randomized).
 
 use core::arch::asm;
 use core::mem::MaybeUninit;
@@ -20,7 +22,10 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use aos_kcore::FRAME_SIZE;
 use aos_kcore::directmap::{self, Region};
 
-use super::paging::{GLOBAL, MapError, NO_EXECUTE, PageTables, WRITABLE};
+use super::mmio::Mmio;
+use super::paging::{
+    CACHE_DISABLE, GLOBAL, MapError, NO_EXECUTE, PageTables, WRITABLE, WRITE_THROUGH,
+};
 use super::physmem::{DirectMap, MemoryMap, phys_to_virt};
 use super::{cpu, msr};
 use crate::mem::phys;
@@ -29,6 +34,10 @@ use crate::sync::SpinLock;
 const STACK_BASE: u64 = 0xffff_c000_0000_0000;
 const HEAP_BASE: u64 = 0xffff_d000_0000_0000;
 pub const HEAP_SIZE: usize = 4 << 20;
+const MMIO_BASE: u64 = 0xffff_e000_0000_0000;
+const WINDOW: u64 = 0xffff_e800_0000_0000;
+/// No x86_64 CPU aOS runs on has more physical address bits than this uses.
+const PHYS_LIMIT: u64 = 1 << 46;
 
 const EFER_NXE: u64 = 1 << 11;
 const CR0_WP: u64 = 1 << 16;
@@ -289,6 +298,64 @@ pub fn heap_memory() -> &'static mut [MaybeUninit<u8>] {
     // uses, and `TAKEN` makes this the only reference. `MaybeUninit` needs no
     // initialization.
     unsafe { core::slice::from_raw_parts_mut(HEAP_BASE as *mut MaybeUninit<u8>, HEAP_SIZE) }
+}
+
+/// Map the page of device registers at physical address `phys`, uncached.
+/// Mappings are never removed.
+///
+/// # Safety
+/// `phys` must be the page-aligned address of device registers, not RAM, and
+/// the caller becomes responsible for what accessing them does.
+pub(super) unsafe fn map_mmio(phys: u64) -> Mmio {
+    static NEXT: AtomicU64 = AtomicU64::new(MMIO_BASE);
+    assert!(
+        phys.is_multiple_of(FRAME_SIZE) && phys < PHYS_LIMIT,
+        "paging: bad device address {phys:#x}"
+    );
+    // Leave an unmapped page between devices.
+    let at = NEXT.fetch_add(2 * FRAME_SIZE, Ordering::SeqCst);
+    let flags = KERNEL_RW | CACHE_DISABLE | WRITE_THROUGH;
+    // SAFETY: an unused address in the device region; the caller vouches for
+    // the physical page.
+    let result = with_tables(|t| unsafe { t.map_4k(at, phys, flags) });
+    must(result, "device registers", at);
+    Mmio::new(at)
+}
+
+/// Copy `buf.len()` bytes from physical address `phys`, through a temporary
+/// read-only mapping. For firmware tables, which may lie outside the direct
+/// map. `false` if the range is not a possible physical address.
+///
+/// # Safety
+/// Reading the range must have no side effects: it must not be device
+/// registers.
+pub(super) unsafe fn copy_from_phys(phys: u64, buf: &mut [u8]) -> bool {
+    /// Only one user of the window at a time.
+    static IN_USE: SpinLock<()> = SpinLock::new(());
+    match phys.checked_add(buf.len() as u64) {
+        Some(end) if end <= PHYS_LIMIT => {}
+        _ => return false,
+    }
+    let _window = IN_USE.lock();
+    let mut done = 0;
+    while done < buf.len() {
+        let at = phys + done as u64;
+        let (page, offset) = (at - at % FRAME_SIZE, at % FRAME_SIZE);
+        let len = (buf.len() - done).min((FRAME_SIZE - offset) as usize);
+        // SAFETY: the window is ours while `IN_USE` is held. The mapping is
+        // read-only and removed again below.
+        let result = with_tables(|t| unsafe { t.map_4k(WINDOW, page, NO_EXECUTE) });
+        must(result, "firmware window", page);
+        for (i, byte) in buf[done..done + len].iter_mut().enumerate() {
+            // SAFETY: inside the page just mapped. No reference to this
+            // memory is created, and the caller says reading it is harmless.
+            *byte = unsafe { ((WINDOW + offset + i as u64) as *const u8).read_volatile() };
+        }
+        // SAFETY: nothing keeps a pointer into the window.
+        with_tables(|t| unsafe { t.unmap_4k(WINDOW) });
+        done += len;
+    }
+    true
 }
 
 /// Boot self-check: the live tables give each part of the kernel the right
