@@ -1,0 +1,7 @@
+[package]
+name = "aos-abi"
+description = "What the kernel and userspace must agree on"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

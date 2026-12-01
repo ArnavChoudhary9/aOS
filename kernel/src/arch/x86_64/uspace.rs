@@ -6,11 +6,8 @@
 //! frees them when dropped. Whoever may be running on it holds an `Arc` to
 //! it (see [`switch`](super::switch)), so it can't be freed while in use.
 
-// Only test kernels make user processes until 1.7 loads the first real one.
-#![cfg_attr(not(user_tests), allow(dead_code))]
-
 use aos_kcore::FRAME_SIZE;
-use aos_kcore::user::is_user_page;
+use aos_kcore::user::{USER_TOP, is_user_page};
 
 use super::kspace;
 use super::paging::{MapError, NO_EXECUTE, PageTables, USER, WRITABLE};
@@ -27,6 +24,8 @@ pub enum Access {
     Read,
     ReadWrite,
     ReadExecute,
+    /// Only for a program that asks for it, until W^X.
+    ReadWriteExecute,
 }
 
 impl Access {
@@ -35,6 +34,7 @@ impl Access {
             Access::Read => NO_EXECUTE,
             Access::ReadWrite => WRITABLE | NO_EXECUTE,
             Access::ReadExecute => 0,
+            Access::ReadWriteExecute => WRITABLE,
         }
     }
 }
@@ -47,21 +47,22 @@ impl UserSpace {
         Ok(UserSpace { tables })
     }
 
-    /// Map a new page at `vaddr`, holding `contents` followed by zeros.
+    /// Map a new page at `vaddr`, zeroed but for `contents` at `offset`.
     /// Existing mappings are never replaced.
     ///
     /// The memory comes from the kernel pool until processes get memory of
     /// their own (phase 2.5).
     ///
     /// # Panics
-    /// If `contents` is longer than a page.
+    /// If `contents` doesn't fit in the page.
     pub fn map_new_page(
         &mut self,
         vaddr: u64,
         access: Access,
+        offset: usize,
         contents: &[u8],
     ) -> Result<(), MapError> {
-        assert!(contents.len() <= FRAME_SIZE as usize);
+        assert!(offset <= FRAME_SIZE as usize && contents.len() <= FRAME_SIZE as usize - offset);
         if !is_user_page(vaddr) {
             return Err(MapError::NotUser);
         }
@@ -71,7 +72,9 @@ impl UserSpace {
         // no longer than a page is written.
         unsafe {
             memory.write_bytes(0, FRAME_SIZE as usize);
-            memory.copy_from_nonoverlapping(contents.as_ptr(), contents.len());
+            memory
+                .add(offset)
+                .copy_from_nonoverlapping(contents.as_ptr(), contents.len());
         }
         // SAFETY: a fresh frame, mapped in the user half, where the kernel
         // makes no references.
@@ -80,6 +83,24 @@ impl UserSpace {
             phys::free_frames(frame, 1);
         }
         mapped
+    }
+
+    /// Store `value` at `vaddr` in this space's memory, whatever the user
+    /// may do there. For a loader applying relocations. `vaddr` must be
+    /// 8-byte aligned and mapped by this space.
+    pub fn write_u64(&mut self, vaddr: u64, value: u64) -> Result<(), MapError> {
+        if !vaddr.is_multiple_of(8) || vaddr >= USER_TOP {
+            return Err(MapError::NotUser);
+        }
+        let target = self
+            .tables
+            .translate(vaddr)
+            .filter(|t| t.flags & USER != 0)
+            .ok_or(MapError::NotUser)?;
+        // SAFETY: eight aligned bytes, so within one frame, which this space
+        // owns. `&mut self` means no thread runs on it yet.
+        unsafe { (phys_to_virt(target.phys) as *mut u64).write(value) };
+        Ok(())
     }
 
     /// The physical address of the PML4, for CR3.

@@ -10,7 +10,10 @@ test = false
 bench = false
 
 [dependencies]
+aos-abi = { path = "../libs/aos-abi" }
+aos-elf = { path = "../libs/aos-elf" }
 aos-kcore = { path = "../libs/aos-kcore" }
+aos-loader = { path = "../libs/aos-loader" }
 # Pinned to 0.5.0: 0.6.x needs nightly (`#![feature(ptr_metadata)]`).
 # 0.5.0 speaks Limine base revision 3, which Limine v12 still supports on x86_64.
 limine = "=0.5.0"

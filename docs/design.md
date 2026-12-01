@@ -518,6 +518,11 @@ Recorded by the phase that made them.
 | 1.6 | Each thread context holds an `Arc` to its address space; CR3 is loaded from it at switch, and exit leaves the space before releasing it | Page tables can't be freed while in use |
 | 1.6 | `usercopy` has only a range-checked copy **from** user memory; `UserPtr<T>` and copy-to-user wait for a caller | No unused code |
 | 1.6 | **UMIP is on** where the CPU has it (was a stretch goal); without it the kernel boots and warns | `sidt`/`sgdt` gave user mode kernel addresses, so KASLR hid nothing from it |
+| 1.7 | `apps/test-user` is **kept**, as a static-PIE loaded like any program, instead of retired | Its modes prove containment |
+| 1.7 | The kernel asks the bootloader for a 256 KiB stack, measures how much early boot used, and panics past half; the memory map is built in static memory | Boot overflowed the bootloader's unguarded 64 KiB stack and reset the machine at random |
+| 1.7 | The ELF parser also refuses: segments sharing a page, relocations that are misaligned or in code, and any relocation but `R_X86_64_RELATIVE` | Program files become untrusted input from M8 |
+| 1.7 | Userspace is always built optimized; the boot image's copies have debug information stripped and keep `.symtab` | Small images; crash reports need symbols |
+| 1.7 | Debug system call 4 (shutdown) is rootsrv's alone; it ends test boots, and rootsrv dying first fails them | Every gate that finishes boot now proves rootsrv works |
 
 ### Host prerequisites
 

@@ -1,0 +1,40 @@
+# Phase 1.7: rootsrv is loaded from its boot module at a random address, with
+# its relocations applied and its data in place (it checks itself), and the
+# boot information is sensible. Three boots must choose three different
+# places.
+name = "aslr"
+timeout = "30s"
+runs = 3
+
+[[expect]]
+re = 'INFO  kernel: entropy: rdrand$'
+
+[[expect]]
+re = 'INFO  kernel: boot: starting rootsrv.elf \(\d+ KiB, aslr=on\)$'
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: base=(0x[0-9a-f]+) '
+capture = "base"
+
+# The same line again, for the stack.
+[[expect]]
+re = ' stack=(0x[0-9a-f]+)$'
+capture = "stack"
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: bootinfo ok magic=0x31746f6f62534f61 kabi=1\.0$'
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: \d+ MiB usable, 1 modules, tsc \d+ MHz, aslr=on$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
+
+[[reject]]
+re = 'FAILED|user fault|PANIC|EXCEPTION'
+
+[[assert_differ]]
+capture = "base"
+
+[[assert_differ]]
+capture = "stack"

@@ -10,9 +10,10 @@ The near-term goal is a QEMU virtual machine that boots to a shell, runs C progr
 
 ## Current status
 
-**Latest phase: [1.6 — Ring 3 and system calls](docs/roadmap/phase-1.6-ring3-syscall.md)** · Milestone M1 (Threads and ring 3); M0 (It boots) is complete
+**Latest phase: [1.7 — ELF loading, ASLR and bootinfo](docs/roadmap/phase-1.7-elf-aslr-bootinfo.md)** · Milestones M0 (It boots) and M1 (Threads and ring 3) are complete
 
-- **Boot:** the kernel boots under Limine at a random address on each boot (KASLR), sets itself up, and idles.
+- **Boot:** the kernel boots under Limine at a random address on each boot (KASLR), sets itself up, starts the first userspace program, `rootsrv`, and idles.
+- **The first program:** `rootsrv` is loaded from an ELF file at a random address (ASLR), with its code, data and stack in separate random places. It gets a read-only description of the machine, checks it, and exits.
 - **Logging:** it logs to two serial ports. The console (your terminal) shows the boot line and any warnings; the full timestamped log goes to `target/aos-log.txt`.
 - **CPU setup:** the kernel installs its own segment table (GDT), task state segment with separate stacks for critical faults (TSS), and per-CPU data, and checks each one at boot.
 - **Memory:** the kernel reads the machine's memory map, reserves a pool for itself (16–64 MiB), and records the rest as free RAM for userspace later.
@@ -20,7 +21,7 @@ The near-term goal is a QEMU virtual machine that boots to a shell, runs C progr
 - **Kernel objects:** each type has a fixed-size table, and every object counts against its process's quota, so one process can't use up kernel memory. No process exists yet; a boot self-check exercises both.
 - **Interrupts and time:** the kernel finds the interrupt controllers through ACPI and sets them up, then takes a timer interrupt every 10 ms. It measures the CPU clock at boot, so log timestamps are real milliseconds.
 - **Threads:** the kernel can run several threads, switching between them by priority and every 50 ms. Each has its own stack and floating-point registers. In a normal boot only the idle thread exists; `cargo xtask gate sched` shows two threads taking turns.
-- **User mode:** programs run in ring 3, each in its own address space, and talk to the kernel through system calls. They can't read or write kernel memory or use hardware; one that tries is killed and the rest carry on. A normal boot starts no program yet: `cargo xtask gate m1` runs test programs. On CPUs with UMIP they also can't ask where the kernel's tables are, which would give away its randomized address.
+- **User mode:** programs run in ring 3, each in its own address space, and talk to the kernel through system calls. They can't read or write kernel memory or use hardware; one that tries is killed and the rest carry on. On CPUs with UMIP they also can't ask where the kernel's tables are, which would give away its randomized address.
 - **CPU exceptions:** a fault such as a page fault or double fault prints a decoded register dump and a backtrace, instead of silently resetting the machine.
 - **Panics:** a kernel panic prints its location and a backtrace, and `cargo xtask symbolize` turns that backtrace into function names and source lines.
 - **Debugging:** `cargo xtask gdb` attaches GDB with the kernel's symbols already loaded.
@@ -54,66 +55,72 @@ cargo xtask run
 
 The first run takes longer. It installs the pinned Rust toolchain (from `rust-toolchain.toml`) and downloads the Limine bootloader into `target/limine/`, checking its SHA-256.
 
-### What you should see (phase 1.6)
+### What you should see (phase 1.7)
 
 In your terminal (COM1, the console):
 
 ```text
 xtask: booting .../target/aos.iso (Ctrl-C to quit)
 xtask: full kernel log: .../target/aos-log.txt (`tail -f` it)
-aOS kernel 0.1.0 base=0xfffffffff672f000 phys=0x1fb31000
+aOS kernel 0.1.0 base=0xffffffffc14b0000 phys=0x1fa9b000
 ```
 
-The kernel then has nothing left to do and idles. **Press Ctrl-C to quit QEMU.** Run it again and the `base=` address changes: that's KASLR.
+The kernel then has nothing left to do and idles. **Press Ctrl-C to quit QEMU.** Run it again and the `base=` address changes: that's KASLR. In the full log, rootsrv's `base=` and `stack=` change too: that's ASLR.
 
 In `target/aos-log.txt` (COM2, the full log; watch it live with `tail -f target/aos-log.txt` in another terminal):
 
 ```text
-[    52] INFO  kernel: aOS kernel 0.1.0 base=0xfffffffff672f000 phys=0x1fb31000
-[    55] INFO  kernel: slide=0x7672f000
-[    57] INFO  kernel: limine: rev=3 hhdm=yes memmap=yes modules=no framebuffer=yes rsdp=yes cmdline=""
-[    61] INFO  kernel: time: tsc 3796 MHz, measured against the PIT; invariant=no
-[    64] INFO  kernel: gdt: loaded cs=0x8 ss=0x10 tr=0x28 user_cs=0x23 user_ds=0x1b
-[    68] INFO  kernel: tss: loaded ist1=0xfffffffff678cc90 ist2=0xfffffffff6790c90 ist3=0xfffffffff6794c90
-[    72] INFO  kernel: percpu: cpu0 self=0xfffffffff6797ef8 ok
-[    75] INFO  kernel: idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3
-[    78] INFO  kernel: syscall: enabled, umip on
-[    80] INFO  kernel: mem: map 0x0000001000..0x000007e000      500 KiB bootloader-reclaimable
+[    50] INFO  kernel: aOS kernel 0.1.0 base=0xffffffffc14b0000 phys=0x1fa9b000
+[    52] INFO  kernel: slide=0x414b0000
+[    53] INFO  kernel: limine: rev=3 hhdm=yes memmap=yes modules=1 framebuffer=yes rsdp=yes cmdline=""
+[    55] INFO  kernel: time: tsc 3795 MHz, measured against the PIT; invariant=no
+[    56] INFO  kernel: gdt: loaded cs=0x8 ss=0x10 tr=0x28 user_cs=0x23 user_ds=0x1b
+[    58] INFO  kernel: tss: loaded ist1=0xffffffffc151b950 ist2=0xffffffffc151f950 ist3=0xffffffffc1523950
+[    60] INFO  kernel: percpu: cpu0 self=0xffffffffc152bf70 ok
+[    61] INFO  kernel: idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3
+[    63] INFO  kernel: syscall: enabled, umip on
+[    64] INFO  kernel: mem: map 0x0000001000..0x000007e000      500 KiB bootloader-reclaimable
 ...
-[   140] INFO  kernel: mem: map ram=523764 KiB hhdm=0xffff97f8c0000000
-[   143] INFO  kernel: mem: pool at 0x100000..0x20a4000, 8100 frames, 1 used by its bitmap
-[   146] INFO  kernel: mem: usable=518432 KiB pool=32400 KiB free_ram=486032 KiB
-[   151] INFO  kernel: mem: selftest ok (8099 frames free)
-[   155] INFO  kernel: paging: kernel mapped text=RX rodata=R data=RW+NX
-[   158] INFO  kernel: paging: direct map of RAM: 253 large + 1405 small pages, NX
-[   162] INFO  kernel: paging: own tables active, cr3=0x101000, 263 pool frames used
-[   165] INFO  kernel: tss: guarded ist stacks ist1=0xffffc00000005000 ist2=0xffffc0000000a000 ist3=0xffffc0000000f000
-[   171] INFO  kernel: paging: selftest ok
-[   173] INFO  kernel: stack: boot stack 0xffffc00000010000..0xffffc00000020000, guard page below
-[   178] INFO  kernel: mem: reclaimed 4276 KiB from the bootloader, free_ram=490308 KiB
-[   183] INFO  kernel: heap: 4096 KiB ready
-[   187] INFO  kernel: kobj: slabs thread=1024 aspace=512 endpoint=4096 notification=4096 captable=512 reply=4096 irqhandler=64 ioportrange=128 quota=512 size=440 KiB pool_used=18%
-[   201] INFO  kernel: kobj: selftest ok (4096 endpoints filled twice, quota enforced)
-[   205] INFO  kernel: acpi: rsdp=0xf5320 revision=0 root=RSDT
-[   208] INFO  kernel: acpi: madt lapic=0xfee00000 cpus=1 ioapics=1 overrides=5
-[   213] INFO  kernel: apic: lapic id=0 enabled, ioapic id=0 gsi 0..24 masked, 8259 off
-[   267] INFO  kernel: timer: tsc_hz=3796040134 lapic_10ms=625554
-[   290] INFO  kernel: timer: ticking every 10 ms, interrupts on
-[   293] INFO  kernel: sched: ready, 50 ms turns; this is the idle thread
+[    92] INFO  kernel: mem: map ram=523764 KiB hhdm=0xffff8b0800000000
+[    93] INFO  kernel: mem: pool at 0x100000..0x2097000, 8087 frames, 1 used by its bitmap
+[    95] INFO  kernel: mem: usable=517592 KiB pool=32348 KiB free_ram=485244 KiB
+[    97] INFO  kernel: mem: selftest ok (8086 frames free)
+[    99] INFO  kernel: paging: kernel mapped text=RX rodata=R data=RW+NX
+[   101] INFO  kernel: paging: direct map of RAM: 253 large + 1405 small pages, NX
+[   102] INFO  kernel: paging: own tables active, cr3=0x101000, 263 pool frames used
+[   104] INFO  kernel: tss: guarded ist stacks ist1=0xffffc00000005000 ist2=0xffffc0000000a000 ist3=0xffffc0000000f000
+[   106] INFO  kernel: paging: selftest ok
+[   107] INFO  kernel: stack: boot stack 0xffffc00000010000..0xffffc00000020000, guard page below
+[   110] INFO  kernel: stack: early boot used 19 KiB of the bootloader's 256 KiB
+[   111] INFO  kernel: mem: reclaimed 5008 KiB from the bootloader, free_ram=490252 KiB
+[   114] INFO  kernel: heap: 4096 KiB ready
+[   115] INFO  kernel: kobj: slabs thread=1024 aspace=512 endpoint=4096 notification=4096 captable=512 reply=4096 irqhandler=64 ioportrange=128 quota=512 size=448 KiB pool_used=18%
+[   121] INFO  kernel: kobj: selftest ok (4096 endpoints filled twice, quota enforced)
+[   123] INFO  kernel: acpi: rsdp=0xf5320 revision=0 root=RSDT
+[   124] INFO  kernel: acpi: madt lapic=0xfee00000 cpus=1 ioapics=1 overrides=5
+[   126] INFO  kernel: apic: lapic id=0 enabled, ioapic id=0 gsi 0..24 masked, 8259 off
+[   178] INFO  kernel: timer: tsc_hz=3795029349 lapic_10ms=625392
+[   199] INFO  kernel: timer: ticking every 10 ms, interrupts on
+[   201] INFO  kernel: sched: ready, 50 ms turns; this is the idle thread
+[   202] INFO  kernel: entropy: rdrand
+[   203] INFO  kernel: boot: starting rootsrv.elf (24 KiB, aslr=on)
+[   209] INFO  kernel: user: rootsrv: base=0x2f227a600000 stack=0x20fad9c11000
+[   212] INFO  kernel: user: rootsrv: bootinfo ok magic=0x31746f6f62534f61 kabi=1.0
+[   213] INFO  kernel: user: rootsrv: 505 MiB usable, 1 modules, tsc 3795 MHz, aslr=on
 ```
 
 The number in brackets is milliseconds since the kernel started. Expect your own addresses and clock speed to differ. To see a panic with a symbolized backtrace, run `cargo xtask gate panic`. To see a CPU exception dump, run `cargo xtask gate m0` (page fault), `m0-df` (double fault), `m0-overflow` (stack overflow), `wp` (writing to kernel code) or `nx` (executing data). For `m0`:
 
 ```text
 ERROR kernel: EXCEPTION #PF (14) page fault: err=0x2 [not-present write kernel] cr2=0xdead0000
-ERROR kernel: rip=0xffffffffbb9a36f9 cs=0x8 rflags=0x10286
-ERROR kernel: rsp=0xffffc0000001fe30 ss=0x10
-ERROR kernel: rax=0x00000000dead0000 rbx=0xffffffffbb984000 rcx=0xffffffffbb9eb601 rdx=0x0000000000000000
+ERROR kernel: rip=0xffffffff9cbf6229 cs=0x8 rflags=0x10282
+ERROR kernel: rsp=0xffffc0000001f8e0 ss=0x10
+ERROR kernel: rax=0x00000000dead0000 rbx=0x0000000000000000 rcx=0xffffffff9cc6f801 rdx=0x0000000000000000
 ...
 kernel backtrace (symbolized):
-  #0  0xffffffffbb9a36f9 kernel::arch::x86_64::testing::page_fault (kernel/src/arch/x86_64/testing.rs:23)
-  #1  0xffffffffbb989f1e kernel::kernel_main_on_own_stack (kernel/src/main.rs:135)
-  #2  0xffffffffbb98ef1b kernel::arch::x86_64::kspace::run_on_stack (kernel/src/arch/x86_64/kspace.rs:279)
+  #0  0xffffffff9cbf6229 kernel::arch::x86_64::testing::page_fault (kernel/src/arch/x86_64/testing.rs:23)
+  #1  0xffffffff9cc10cda kernel::kernel_main_on_own_stack (kernel/src/main.rs:148)
+  #2  0xffffffff9cbf343b kernel::arch::x86_64::kspace::run_on_stack (kernel/src/arch/x86_64/kspace.rs:279)
 ```
 
 ### Check the latest phase automatically
@@ -128,6 +135,8 @@ Expected output:
 ```text
 ...
 summary:
+  PASS aslr (2.1s)
+  PASS aslr-off (1.3s)
   PASS console (0.7s)
   PASS heap (1.3s)
   PASS kobj (0.6s)
@@ -143,6 +152,7 @@ summary:
   PASS nx (0.7s)
   PASS panic (0.7s)
   PASS percpu (0.5s)
+  PASS rootsrv-ro (0.8s)
   PASS sched (1.4s)
   PASS smoke (0.7s)
   PASS timer (3.0s)
@@ -164,13 +174,13 @@ A failing gate prints the expectation it was waiting for, why QEMU stopped, and 
 | `cargo xtask run --release` | Same, with an optimized build |
 | `cargo xtask run --features test-pf` | Run with a kernel test feature (`test-pf`, `test-df`, `test-wp`, `test-nx`, `test-stack-overflow`, `test-heap`, `test-timer`, `test-sched`, `test-user`, `test-user-gp`, `test-isolation`, `test-badptr`, `test-int`, `test-panic`) |
 | `cargo xtask run --tcg` | Software emulation, logging every interrupt to `target/qemu-int.log` (for triple faults). The timer makes that file grow about 150 KB a second, so quit once you have what you need |
-| `cargo xtask run --gdb` | Start paused with a GDB stub on `localhost:1234`, with KASLR off |
+| `cargo xtask run --gdb` | Start paused with a GDB stub on `localhost:1234`, with KASLR and ASLR off |
 | `cargo xtask run -- <args>` | Pass extra arguments to QEMU, e.g. `-- -m 128M` |
 | `cargo xtask gate <name>` | Boot under `tests/gates/<name>.toml` and check its expected output (add `--tcg` without KVM) |
 | `cargo xtask gate --all` | Run every gate. A phase is only done when all of them pass |
 | `cargo xtask check` | `cargo fmt --check`, clippy with `-D warnings`, and host unit tests |
 | `cargo xtask symbolize [LOG]` | Resolve the `bt:` addresses in a kernel log (default `target/aos-log.txt`) to functions and lines; `--elf PATH` picks the kernel build |
-| `cargo xtask gdb` | Attach GDB to a running `cargo xtask run --gdb`, with symbols loaded and a breakpoint on `kernel_main` |
+| `cargo xtask gdb` | Attach GDB to a running `cargo xtask run --gdb`, with symbols loaded and a breakpoint on `kernel_main`; rootsrv's symbols are loaded too |
 
 ### Debugging with GDB
 
@@ -179,7 +189,7 @@ cargo xtask run --gdb    # terminal 1: QEMU waits for a debugger, KASLR off
 cargo xtask gdb          # terminal 2: type `continue` to stop at kernel_main
 ```
 
-`run --gdb` turns KASLR off, so the ELF's symbols match exactly.
+`run --gdb` turns KASLR and ASLR off, so the symbols of the kernel and rootsrv match exactly. To step through rootsrv, type `hbreak _start`, then `continue`. (To run with ASLR off without GDB, put `aslr=off` after `cmdline:` in `boot/limine.conf`.)
 
 To debug a normal randomized boot instead, run `cargo xtask run -- -s` (a GDB stub without pausing), wait for the boot line, then run `cargo xtask gdb`. It reads the KASLR slide from `target/aos-log.txt` and loads the symbols at that offset.
 
@@ -188,14 +198,16 @@ To debug a normal randomized boot instead, run `cargo xtask run -- -s` (a GDB st
 ```text
 kernel/        the microkernel (Rust, no_std, x86_64-unknown-none, PIE)
 apps/          userspace programs; so far only the kernel's test program
-libs/          shared crates; aos-kcore is kernel logic tested on the host
+services/      system services; so far rootsrv, the first program
+libs/          shared crates: kernel logic, the ELF loader and layouts (all tested on the host),
+               what kernel and userspace share, and the userspace linker script
 xtask/         build and test tooling: cargo xtask build | image | run | gate | check | symbolize | gdb
 boot/          limine.conf (later: services.toml)
 tests/gates/   automated phase checks, one TOML spec per gate
 docs/          design, roadmap, per-phase explainer notes
 ```
 
-Later phases add `services/` (drivers and system services), the shell and other programs in `apps/`, and `c/` (C runtime and TinyCC). The [roadmap](docs/roadmap/README.md#status) tracks progress.
+Later phases add drivers and more services in `services/`, the shell and other programs in `apps/`, and `c/` (C runtime and TinyCC). The [roadmap](docs/roadmap/README.md#status) tracks progress.
 
 ## How development works
 

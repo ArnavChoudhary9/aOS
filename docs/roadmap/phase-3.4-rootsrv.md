@@ -18,6 +18,7 @@ rootsrv becomes the real first process. It reads bootinfo, unpacks boot.tar, and
 
 - rootsrv is trusted core. Keep it small and give it no fancy features. If it panics, the system halts (its fault endpoint is unset, so the kernel kills it; the kernel detects rootsrv death and halts with a dump: add that check now).
 - **Trusted core never blocks** on less-trusted services. Enforce this by convention: rootsrv only `send`s with NONBLOCK, or `call`s memsrv/supervisors. Document it in the rootsrv crate root.
+- **From 1.7:** reuse `aos-elf` and `aos-loader`; `kernel/src/loader.rs` shows the loading steps (map segments page by page, apply relocations, map the stack with nothing below it). Today rootsrv's death is fatal only in test boots (`boot::rootsrv::wait_for_shutdown`). It ends every test boot with debug system call 4, so keep that call (or replace it) when rootsrv starts staying alive.
 
 ## Out of scope
 

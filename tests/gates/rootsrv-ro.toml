@@ -1,0 +1,18 @@
+# Phase 1.7: the boot information is read-only to rootsrv, and the kernel
+# notices if rootsrv dies during boot.
+name = "rootsrv-ro"
+cmdline = "rootsrv=scribble"
+timeout = "30s"
+expect_exit = "failure"
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: writing to the bootinfo$'
+
+[[expect]]
+re = 'WARN  kernel: user fault #PF rip=0x[0-9a-f]+ err=0x7 \[protection write user\] .* thread=rootsrv#\d+$'
+
+[[expect]]
+re = 'ERROR kernel: PANIC at .*: boot: rootsrv ended without finishing the boot$'
+
+[[reject]]
+re = 'bootinfo is writable'

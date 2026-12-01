@@ -62,6 +62,22 @@ pub fn interrupts_enabled() -> bool {
     rflags & RFLAGS_IF != 0
 }
 
+/// A number from the CPU's random number generator. `None` if the CPU has
+/// none (cpuid 1, ECX bit 30) or it has nothing ready.
+pub fn rdrand() -> Option<u64> {
+    if __cpuid(1).ecx & (1 << 30) == 0 {
+        return None;
+    }
+    let value: u64;
+    let ok: u8;
+    // SAFETY: the CPU has the instruction; it sets CF when the value is good.
+    unsafe {
+        asm!("rdrand {}", "setc {}", out(reg) value, out(reg_byte) ok,
+             options(nomem, nostack))
+    };
+    (ok != 0).then_some(value)
+}
+
 /// Whether the CPU has User-Mode Instruction Prevention (cpuid leaf 7,
 /// ECX bit 2).
 pub fn has_umip() -> bool {

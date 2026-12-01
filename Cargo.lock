@@ -12,7 +12,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "aos-abi"
+version = "0.1.0"
+
+[[package]]
+name = "aos-elf"
+version = "0.1.0"
+
+[[package]]
 name = "aos-kcore"
+version = "0.1.0"
+
+[[package]]
+name = "aos-loader"
 version = "0.1.0"
 
 [[package]]
@@ -47,7 +59,10 @@ dependencies = [
 name = "kernel"
 version = "0.1.0"
 dependencies = [
+ "aos-abi",
+ "aos-elf",
  "aos-kcore",
+ "aos-loader",
  "limine",
  "linked_list_allocator",
  "spin",
@@ -120,6 +135,13 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "rootsrv"
+version = "0.1.0"
+dependencies = [
+ "aos-abi",
+]
 
 [[package]]
 name = "serde"
@@ -242,6 +264,7 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "aos-loader",
  "regex",
  "serde",
  "toml",

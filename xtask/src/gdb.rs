@@ -5,10 +5,13 @@
 //! instead (QEMU started with `cargo xtask run -- -s`), attach after the
 //! kernel has printed its `slide=` line: this command reads it from
 //! `target/aos-log.txt` and loads the symbols at that offset.
+//!
+//! rootsrv's symbols are loaded too: at the base it printed, if the log has
+//! one, or at its fixed `aslr=off` address for `run --gdb`.
 
 use std::process::Command;
 
-use crate::{Opts, Result, cmd, kbuild, symbolize, target_dir};
+use crate::{Opts, Result, cmd, kbuild, symbolize, target_dir, userbuild};
 
 pub fn gdb(opts: &Opts) -> Result {
     cmd::require_tool("gdb", "sudo dnf install gdb")?;
@@ -36,6 +39,21 @@ pub fn gdb(opts: &Opts) -> Result {
         g.arg("-ex")
             .arg(format!("symbol-file -o {slide:#x} {}", elf.display()));
     }
+    // Without a log to go by, this is a paused `run --gdb`, which has ASLR
+    // off. rootsrv is linked at 0, so its base is the offset to load it at.
+    let rootsrv_base =
+        find_user_base(&log, "rootsrv").or_else(|| (slide == 0).then_some(aos_loader::FIXED_IMAGE));
+    let rootsrv = userbuild::unstripped("rootsrv");
+    match rootsrv_base {
+        Some(base) if rootsrv.is_file() => {
+            g.arg("-ex").arg(format!(
+                "add-symbol-file {} -o {base:#x}",
+                rootsrv.display()
+            ));
+        }
+        _ => eprintln!("xtask: no rootsrv base in the log; its symbols are not loaded"),
+    }
+
     // A hardware breakpoint: at reset the kernel isn't mapped yet, so GDB
     // can't write a software breakpoint (int3) into its code.
     g.args([
@@ -50,7 +68,40 @@ pub fn gdb(opts: &Opts) -> Result {
     cmd::run(&mut g)
 }
 
+/// The base a program printed at start-up (`<name>: base=0x…`), from the
+/// latest boot in `log`.
+fn find_user_base(log: &str, name: &str) -> Option<u64> {
+    let last_boot = log.rfind("kernel: slide=0x").unwrap_or(0);
+    let marker = format!("user: {name}: base=0x");
+    log[last_boot..]
+        .lines()
+        .find_map(|line| line.split_once(&marker))
+        .and_then(|(_, rest)| {
+            let hex = rest.split_whitespace().next()?;
+            u64::from_str_radix(hex, 16).ok()
+        })
+}
+
 /// Where `cargo xtask run` writes COM2.
 pub fn run_log() -> std::path::PathBuf {
     target_dir().join("aos-log.txt")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_user_base;
+
+    #[test]
+    fn reads_the_latest_boots_base() {
+        let log = "[1] INFO  kernel: slide=0x0\n\
+                   [2] INFO  kernel: user: rootsrv: base=0x111000 stack=0x2\n\
+                   [1] INFO  kernel: slide=0x0\n\
+                   [2] INFO  kernel: user: rootsrv: base=0x7f0000200000 stack=0x2\n";
+        assert_eq!(find_user_base(log, "rootsrv"), Some(0x7f00_0020_0000));
+        assert_eq!(find_user_base(log, "memsrv"), None);
+        assert_eq!(
+            find_user_base("[1] INFO  kernel: slide=0x0\n", "rootsrv"),
+            None
+        );
+    }
 }

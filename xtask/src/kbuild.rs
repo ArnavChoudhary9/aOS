@@ -4,20 +4,20 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::{Opts, Result, cmd, target_dir, userbuild};
+use userbuild::Programs;
 
 pub const TARGET: &str = "x86_64-unknown-none";
 
 /// Build the kernel with the given cargo features and return its ELF path.
+/// The test program must already be built: test features embed it.
 ///
 /// Builds with different features share one target directory; the output
 /// path is overwritten, so callers that need to keep a build copy it.
-pub fn build_kernel(opts: &Opts, features: &[String]) -> Result<PathBuf> {
+pub fn build_kernel(opts: &Opts, features: &[String], programs: &Programs) -> Result<PathBuf> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    // Test features embed it. Always set, so that switching features never
-    // leaves a stale copy behind.
-    let test_user = userbuild::build_test_user()?;
     let mut c = Command::new(cargo);
-    c.env(userbuild::ENV, test_user);
+    // Always set, so that switching features never leaves a stale copy.
+    c.env(userbuild::ENV, &programs.test_user);
     c.current_dir(crate::root())
         .args(["build", "-p", "kernel", "--target", TARGET]);
     if opts.release {

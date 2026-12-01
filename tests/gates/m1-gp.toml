@@ -10,7 +10,7 @@ features = ["test-user-gp"]
 re = 'INFO  kernel: user: gp: running cli$'
 
 [[expect]]
-re = 'WARN  kernel: user fault #GP rip=0x40[0-9a-f]{4} err=0x0 thread=gp#\d+$'
+re = 'WARN  kernel: user fault #GP rip=0x[0-9a-f]+ err=0x0 thread=gp#\d+$'
 
 [[expect]]
 re = 'INFO  kernel: user: u2: 0$'

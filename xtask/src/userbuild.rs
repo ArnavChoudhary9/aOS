@@ -1,35 +1,57 @@
-//! Building the user test program that test kernels embed.
+//! Building userspace programs: rootsrv, which goes on the boot image, and
+//! the test program that test kernels embed.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 use crate::{Result, cmd, kbuild::TARGET, root, target_dir};
 
-/// The environment variable the kernel's `include_bytes!` reads.
+/// The environment variable the kernel's `include_bytes!` of the test program
+/// reads.
 pub const ENV: &str = "AOS_TEST_USER";
 
-/// Build `apps/test-user` as a flat binary and return its path. Always
-/// optimized, to keep the image small.
-pub fn build_test_user() -> Result<PathBuf> {
+/// The two programs, as the loader gets them.
+pub struct Programs {
+    pub rootsrv: PathBuf,
+    pub test_user: PathBuf,
+}
+
+pub fn build_all() -> Result<Programs> {
+    Ok(Programs {
+        rootsrv: build("rootsrv")?,
+        test_user: build("test-user")?,
+    })
+}
+
+/// Where cargo leaves `package`'s ELF, with its debug information: what GDB
+/// reads.
+pub fn unstripped(package: &str) -> PathBuf {
+    target_dir().join(TARGET).join("release").join(package)
+}
+
+/// Build a userspace program, and return a copy without debug information
+/// but with its symbol table, which crash reports will need (phase 4.4).
+/// Always optimized: `--release` is about the kernel.
+fn build(package: &str) -> Result<PathBuf> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     cmd::run(Command::new(cargo).current_dir(root()).args([
         "build",
         "-p",
-        "test-user",
+        package,
         "--target",
         TARGET,
         "--release",
     ]))?;
-    let elf = target_dir().join(TARGET).join("release").join("test-user");
-    let flat = target_dir().join("user").join("test-user.bin");
-    std::fs::create_dir_all(target_dir().join("user")).map_err(|e| format!("mkdir user: {e}"))?;
+    let dir = target_dir().join("user");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    let stripped = dir.join(format!("{package}.elf"));
     cmd::run(
         Command::new(objcopy()?)
-            .args(["-O", "binary"])
-            .arg(&elf)
-            .arg(&flat),
+            .arg("--strip-debug")
+            .arg(unstripped(package))
+            .arg(&stripped),
     )?;
-    Ok(flat)
+    Ok(stripped)
 }
 
 /// `llvm-objcopy` from the toolchain's `llvm-tools` component.

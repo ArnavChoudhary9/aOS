@@ -109,7 +109,9 @@ fn main() -> ExitCode {
     }
 
     let result = match command.as_str() {
-        "build" => kbuild::build_kernel(&opts, &opts.features).map(|_| ()),
+        "build" => userbuild::build_all()
+            .and_then(|p| kbuild::build_kernel(&opts, &opts.features, &p))
+            .map(|_| ()),
         "image" => image::build_iso(&opts).map(|_| ()),
         "run" => run::run(&opts),
         "gate" => gate::main(&opts),

@@ -9,6 +9,8 @@ publish = false
 # (curl, tar, sha256sum, make, xorriso, qemu-system-x86_64) and only uses
 # crates for parsing gate specs. Versions are pinned exactly.
 [dependencies]
+# For the fixed addresses of `aslr=off`, which `xtask gdb` needs.
+aos-loader = { path = "../libs/aos-loader" }
 regex = "=1.13.1"
 serde = { version = "=1.0.229", features = ["derive"] }
 toml = "=0.9.8"

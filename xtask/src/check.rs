@@ -5,9 +5,17 @@ use std::process::Command;
 use crate::{Result, cmd, kbuild::TARGET, root, userbuild};
 
 /// Crates built for the host (linted and unit-tested natively).
-const HOST_CRATES: &[&str] = &["aos-kcore", "xtask"];
+const HOST_CRATES: &[&str] = &["aos-abi", "aos-elf", "aos-kcore", "aos-loader", "xtask"];
 /// Crates built for the bare-metal target (linted for `TARGET`).
-const TARGET_CRATES: &[&str] = &["aos-kcore", "kernel", "test-user"];
+const TARGET_CRATES: &[&str] = &[
+    "aos-abi",
+    "aos-elf",
+    "aos-kcore",
+    "aos-loader",
+    "kernel",
+    "rootsrv",
+    "test-user",
+];
 /// Kernel features gates build with. Each is linted on its own, since code
 /// behind a feature is invisible to the default build.
 const KERNEL_FEATURES: &[&str] = &[
@@ -30,8 +38,8 @@ const KERNEL_FEATURES: &[&str] = &[
 pub fn check() -> Result {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut steps: Vec<(String, Command)> = Vec::new();
-    // The kernel's test features embed this program.
-    let test_user = userbuild::build_test_user()?;
+    // The kernel's test features embed the test program.
+    let test_user = userbuild::build_all()?.test_user;
 
     let mut fmt = Command::new(&cargo);
     fmt.args(["fmt", "--all", "--check"]);

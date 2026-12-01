@@ -207,7 +207,6 @@ pub fn spawn(
 ///
 /// # Panics
 /// As [`spawn`], or if `space` is stale.
-#[cfg_attr(not(user_tests), allow(dead_code))]
 pub fn spawn_user(
     name: &'static str,
     priority: u8,
@@ -225,7 +224,7 @@ pub fn spawn_user(
 extern "C" fn first_user_entry(_: u64) {
     let current = SCHEDULER.lock().current.expect("sched: not initialized");
     let at = thread(current, |t| t.user).expect("sched: not a user thread");
-    syscall::enter_user(at.rip, at.rsp, at.arg)
+    syscall::enter_user(at.rip, at.rsp, at.args)
 }
 
 fn start(
@@ -252,6 +251,11 @@ fn start(
     };
     preempt_if_interruptible();
     Ok(new)
+}
+
+/// The running thread, as `ObjRef::to_bits`.
+pub fn current_bits() -> u64 {
+    percpu().current_thread.load(Ordering::Relaxed)
 }
 
 /// Names the running thread in messages: its name and slot.
@@ -323,7 +327,6 @@ pub fn wake(target: ObjRef) -> bool {
 }
 
 /// How many threads exist, the idle thread included.
-#[cfg(any(feature = "test-sched", user_tests))]
 pub fn thread_count() -> usize {
     SCHEDULER.lock().threads
 }

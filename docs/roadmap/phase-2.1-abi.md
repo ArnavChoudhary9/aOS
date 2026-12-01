@@ -22,6 +22,7 @@ A single `aos-abi` crate defines everything the kernel and userspace must agree 
 - Clear the kernel's own copies of user registers that aren't return values before sysret (see 1.6).
 - **From 1.3:** `ObjType` already exists in `libs/aos-kcore/src/quota.rs`, and quota arrays are indexed by its values. Define it once: move it to `aos-abi` and re-export it, and keep the values dense from 0.
 - **From 1.6:** system calls are dispatched in `kernel/src/syscall.rs` from RAX, RDI and RSI. `syscall::handle` (arch) zeroes RDI, RSI, RDX and R8–R10 on return, so message registers need that changed. Keep every register that isn't a result either preserved or zeroed.
+- **From 1.7:** `libs/aos-abi` exists, with `KABI_VERSION` and `bootinfo`. rootsrv has its own system-call wrappers in `services/rootsrv/src/sys.rs`, and uses temporary numbers 2 (exit), 3 (puts) and 4 (debug shutdown, which ends every test boot). Move all three callers (`rootsrv`, `apps/test-user`, `kernel/src/syscall.rs`) over together.
 
 ## Out of scope
 
