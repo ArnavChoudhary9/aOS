@@ -4,6 +4,7 @@
 //! Every argument comes from user mode and is checked here before use.
 
 use crate::arch::x86_64::usercopy;
+use crate::boot::rootsrv;
 use crate::sched;
 
 const DEBUG_PUTC: u64 = 0;
@@ -11,6 +12,8 @@ const YIELD: u64 = 1;
 const THREAD_EXIT: u64 = 2;
 /// `debug_putc` for a whole buffer: (address, length).
 const DEBUG_PUTS: u64 = 3;
+/// rootsrv only: (status) ends a test boot. See [`rootsrv`].
+const DEBUG_SHUTDOWN: u64 = 4;
 
 /// The longest buffer one `debug_puts` takes.
 const PUTS_MAX: u64 = 256;
@@ -35,6 +38,7 @@ pub fn dispatch(number: u64, a0: u64, a1: u64) -> u64 {
         }
         THREAD_EXIT => sched::exit(),
         DEBUG_PUTS => debug_puts(a0, a1),
+        DEBUG_SHUTDOWN if rootsrv::debug_shutdown(a0) => OK,
         _ => ENOSYS,
     }
 }

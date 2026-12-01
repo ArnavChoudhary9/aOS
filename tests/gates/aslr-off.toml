@@ -1,0 +1,21 @@
+# Phase 1.7: with `aslr=off`, every boot puts rootsrv at the same fixed
+# addresses, which is what makes debugging with GDB practical.
+name = "aslr-off"
+cmdline = "aslr=off"
+timeout = "30s"
+runs = 2
+
+[[expect]]
+re = 'INFO  kernel: boot: starting rootsrv.elf \(\d+ KiB, aslr=off\)$'
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: base=0x100000000 stack=0x700000000000$'
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: \d+ MiB usable, 1 modules, tsc \d+ MHz, aslr=off$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
+
+[[reject]]
+re = 'FAILED|user fault|PANIC|EXCEPTION'

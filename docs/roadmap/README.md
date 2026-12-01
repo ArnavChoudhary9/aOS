@@ -40,6 +40,7 @@ A gate spec lives at `tests/gates/<id>.toml`. The harness is built in phase 0.2 
 name     = "m2"
 kernel   = { features = ["ktest"] }        # kernel cargo features / cmdline for this boot
 cmdline  = "aslr=on log=debug"
+runs     = 2                               # boot this many times (from 1.7); see capture below
 services = "tests/gates/m2-services.toml"   # boot manifest override (from M3)
 disk     = "tests/gates/m6-disk/"           # files copied into disk.img (from M6)
 timeout  = "30s"
@@ -50,6 +51,9 @@ send  = "crash serial"
 
 [[expect]]                                  # ordered regexes matched on COM2 (full log)
 re = "ping-pong: 1000 round trips"
+
+# [[expect]] may add `capture = "name"` to remember what group 1 matched, and
+# [[assert_differ]] `capture = "name"` requires it to differ between runs.
 
 [[reject]]                                  # any matching line fails the gate (from 0.3)
 re = "PANIC"
@@ -119,8 +123,8 @@ What docs/phases/X.Y.md must cover beyond the standard sections.
 | 1.3 | [Kernel object slabs and quotas](phase-1.3-kobj-slabs.md) | done |
 | 1.4 | [ACPI, APIC, timer](phase-1.4-acpi-apic-timer.md) | done |
 | 1.5 | [Threads and scheduler](phase-1.5-threads-scheduler.md) | done |
-| 1.6 | [Ring 3 and syscall entry](phase-1.6-ring3-syscall.md) | in review |
-| 1.7 | [ELF loading, ASLR, bootinfo](phase-1.7-elf-aslr-bootinfo.md) | todo |
+| 1.6 | [Ring 3 and syscall entry](phase-1.6-ring3-syscall.md) | done |
+| 1.7 | [ELF loading, ASLR, bootinfo](phase-1.7-elf-aslr-bootinfo.md) | in review |
 | **M2** | **IPC and capabilities** | |
 | 2.1 | [ABI crate and syscall wrappers](phase-2.1-abi.md) | todo |
 | 2.2 | [CapTables](phase-2.2-captables.md) | todo |

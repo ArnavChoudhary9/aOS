@@ -17,6 +17,19 @@
 //! re = 'INFO'
 //! ```
 //!
+//! A gate can boot more than once and compare what the boots printed:
+//!
+//! ```toml
+//! runs = 2                       # boots of the same image (default 1)
+//!
+//! [[expect]]
+//! re = 'base=(0x[0-9a-f]+)'
+//! capture = "base"               # remember what group 1 matched
+//!
+//! [[assert_differ]]              # no two runs may have captured the same
+//! capture = "base"
+//! ```
+//!
 //! Unknown fields are errors, so a typo fails loudly instead of being ignored.
 
 use std::time::Duration;
@@ -82,6 +95,15 @@ struct RawSpec {
     expect: Vec<RawExpect>,
     #[serde(default)]
     reject: Vec<RawExpect>,
+    runs: Option<u32>,
+    #[serde(default)]
+    assert_differ: Vec<RawAssert>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAssert {
+    capture: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -95,6 +117,7 @@ struct RawKernel {
 #[serde(deny_unknown_fields)]
 struct RawExpect {
     re: String,
+    capture: Option<String>,
 }
 
 /// A parsed and validated gate.
@@ -107,7 +130,14 @@ pub struct Spec {
     pub features: Vec<String>,
     pub expect: Vec<Regex>,
     pub reject: Vec<Regex>,
+    pub runs: u32,
+    /// (index into `expect`, name) for each expectation that captures.
+    pub captures: Vec<(usize, String)>,
+    /// Captures whose values must differ between runs.
+    pub assert_differ: Vec<String>,
 }
+
+const MAX_RUNS: u32 = 20;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -132,6 +162,37 @@ impl Spec {
         };
         let expect = compile(&raw.expect, "expect")?;
         let reject = compile(&raw.reject, "reject")?;
+        if raw.reject.iter().any(|e| e.capture.is_some()) {
+            return Err("only [[expect]] can capture".into());
+        }
+        let mut captures: Vec<(usize, String)> = Vec::new();
+        for (i, (raw, re)) in raw.expect.iter().zip(&expect).enumerate() {
+            let Some(name) = &raw.capture else { continue };
+            // Group 0 is the whole match.
+            if re.captures_len() < 2 {
+                return Err(format!(
+                    "expect #{}: capture = \"{name}\" needs a (group) in its regex",
+                    i + 1
+                ));
+            }
+            if captures.iter().any(|(_, n)| n == name) {
+                return Err(format!("capture \"{name}\" is defined twice"));
+            }
+            captures.push((i, name.clone()));
+        }
+        let runs = raw.runs.unwrap_or(1);
+        if !(1..=MAX_RUNS).contains(&runs) {
+            return Err(format!("runs must be between 1 and {MAX_RUNS}"));
+        }
+        let assert_differ: Vec<String> = raw.assert_differ.into_iter().map(|a| a.capture).collect();
+        for name in &assert_differ {
+            if !captures.iter().any(|(_, n)| n == name) {
+                return Err(format!("assert_differ: nothing captures \"{name}\""));
+            }
+        }
+        if !assert_differ.is_empty() && runs < 2 {
+            return Err("assert_differ needs runs = 2 or more".into());
+        }
 
         Ok(Spec {
             cmdline: raw.cmdline,
@@ -141,6 +202,9 @@ impl Spec {
             features: raw.kernel.features,
             expect,
             reject,
+            runs,
+            captures,
+            assert_differ,
         })
     }
 
@@ -281,6 +345,51 @@ re = 'limine: rev=3'
         )
         .unwrap_err();
         assert!(e.contains("reject #1"), "{e}");
+    }
+
+    const TWICE: &str =
+        "name = \"x\"\nruns = 2\n[[expect]]\nre = 'base=(\\w+)'\ncapture = \"base\"\n";
+
+    #[test]
+    fn runs_and_captures() {
+        let s = Spec::parse(
+            &format!("{TWICE}[[assert_differ]]\ncapture = \"base\"\n"),
+            "x",
+        )
+        .unwrap();
+        assert_eq!(s.runs, 2);
+        assert_eq!(s.captures, [(0, "base".to_string())]);
+        assert_eq!(s.assert_differ, ["base"]);
+    }
+
+    #[test]
+    fn bad_captures_and_asserts_are_refused() {
+        let refused = |text: &str, why: &str| {
+            let e = Spec::parse(text, "x").unwrap_err();
+            assert!(e.contains(why), "{e}");
+        };
+        refused(
+            "name = \"x\"\n[[expect]]\nre = 'y'\ncapture = \"a\"\n",
+            "needs a (group)",
+        );
+        refused(
+            &format!("{TWICE}[[expect]]\nre = '(y)'\ncapture = \"base\"\n"),
+            "defined twice",
+        );
+        refused(
+            &format!("{TWICE}[[assert_differ]]\ncapture = \"stack\"\n"),
+            "nothing captures",
+        );
+        refused(
+            &format!("{TWICE}[[assert_differ]]\ncapture = \"base\"\n")
+                .replace("runs = 2", "runs = 1"),
+            "needs runs = 2",
+        );
+        refused(&TWICE.replace("runs = 2", "runs = 0"), "between 1 and");
+        refused(
+            "name = \"x\"\n[[expect]]\nre = 'y'\n[[reject]]\nre = '(z)'\ncapture = \"a\"\n",
+            "only [[expect]]",
+        );
     }
 
     #[test]

@@ -2,8 +2,8 @@
 //!
 //! Limine loads this PIE kernel at a randomized (KASLR) address and jumps to
 //! `arch::x86_64::boot::kmain`, which hands over to [`kernel_main`]. For now
-//! the kernel sets itself up and then idles, or exits QEMU when the cmdline
-//! contains `gate` (the test harness).
+//! the kernel sets itself up, starts rootsrv and idles. When the cmdline
+//! contains `gate` (the test harness), rootsrv ends the run by exiting QEMU.
 
 #![no_std]
 #![no_main]
@@ -17,9 +17,12 @@ mod log;
 mod arch;
 extern crate alloc;
 
+mod boot;
+mod loader;
 mod mem;
 mod obj;
 mod panic;
+mod random;
 mod sched;
 #[cfg(feature = "test-sched")]
 mod sched_test;
@@ -29,16 +32,13 @@ mod time;
 #[cfg(user_tests)]
 mod user_test;
 
-use arch::x86_64::{
-    boot::BootInfo,
-    cpu, init, interrupts, kspace,
-    qemu::{self, QemuExit},
-};
+use arch::x86_64::physmem::MemoryMap;
+use arch::x86_64::{boot::BootInfo, bootstack, cpu, init, interrupts, kspace};
 use sync::SpinLock;
 
 /// What the second stage of boot needs from the first, which runs on a stack
 /// it abandons.
-static BOOT_INFO: SpinLock<Option<BootInfo>> = SpinLock::new(None);
+static BOOT_INFO: SpinLock<Option<(BootInfo, &'static MemoryMap)>> = SpinLock::new(None);
 
 /// Kernel stack sizes, in 4 KiB pages.
 const BOOT_STACK_PAGES: u64 = 16;
@@ -72,8 +72,8 @@ fn kernel_main(info: BootInfo) -> ! {
         info.loaded_revision,
         yes_no(info.has_hhdm),
         yes_no(info.has_memmap),
-        yes_no(info.has_modules),
-        yes_no(info.has_framebuffer),
+        info.modules().len(),
+        yes_no(info.framebuffer.is_some()),
         yes_no(info.rsdp.is_some()),
         info.cmdline,
     );
@@ -92,7 +92,7 @@ fn kernel_main(info: BootInfo) -> ! {
     mem::phys::selftest();
 
     // From here on the kernel runs on its own page tables...
-    kspace::init(&map, info.virtual_base, info.physical_base);
+    kspace::init(map, info.virtual_base, info.physical_base);
     init::use_guarded_ist_stacks(core::array::from_fn(|_| kspace::new_stack(IST_STACK_PAGES)));
     // ...and then on its own stack.
     let stack = kspace::new_stack(BOOT_STACK_PAGES);
@@ -102,7 +102,20 @@ fn kernel_main(info: BootInfo) -> ! {
         stack.bottom(),
         stack.top()
     );
-    *BOOT_INFO.lock() = Some(info);
+    // Everything deep in early boot is done: check the margin on the
+    // bootloader's stack, which has no guard page.
+    if let Some(used) = bootstack::deepest_use() {
+        kinfo!(
+            "stack: early boot used {} KiB of the bootloader's {} KiB",
+            used.div_ceil(1024),
+            bootstack::SIZE / 1024
+        );
+        assert!(
+            used <= bootstack::SIZE / 2,
+            "boot: more than half of the bootloader's stack was used"
+        );
+    }
+    *BOOT_INFO.lock() = Some((info, map));
     kspace::run_on_stack(stack, kernel_main_on_own_stack)
 }
 
@@ -114,7 +127,7 @@ fn kernel_main(info: BootInfo) -> ! {
     allow(unreachable_code, unused_variables)
 )]
 extern "C" fn kernel_main_on_own_stack() -> ! {
-    let info = BOOT_INFO.lock().expect("saved by kernel_main");
+    let (info, map) = BOOT_INFO.lock().take().expect("saved by kernel_main");
     mem::reclaim_bootloader_memory();
     mem::heap::init();
     mem::heap::test_heap();
@@ -158,14 +171,15 @@ extern "C" fn kernel_main_on_own_stack() -> ! {
 
     #[cfg(feature = "test-sched")]
     sched_test::run();
+    random::init();
     #[cfg(user_tests)]
-    user_test::run();
+    user_test::run(loader::aslr_enabled(info.cmdline));
 
-    // Under the gate harness (`cargo xtask gate`), end QEMU with a status
-    // instead of halting forever.
+    // Userspace. Under the gate harness (`cargo xtask gate`), rootsrv ends
+    // the run once it is up.
+    boot::rootsrv::start(&info, map);
     if info.cmdline.split_whitespace().any(|word| word == "gate") {
-        kinfo!("gate: boot finished");
-        qemu::exit(QemuExit::Success);
+        boot::rootsrv::wait_for_shutdown();
     }
 
     // This is the idle thread: it runs when nothing else can. An interrupt

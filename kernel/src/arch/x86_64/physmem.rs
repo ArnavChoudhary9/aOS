@@ -3,8 +3,10 @@
 //! Limine maps physical memory at a fixed offset in the higher half, the
 //! **higher-half direct map** (HHDM). The offset is randomized each boot.
 
+use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use aos_abi::bootinfo::memory;
 use aos_kcore::FRAME_SIZE;
 use aos_kcore::frame::words_for;
 use aos_kcore::memmap::{self, Plan, PlanError};
@@ -40,6 +42,8 @@ pub struct MapEntry {
     pub base: u64,
     pub len: u64,
     pub kind: &'static str,
+    /// The same, as userspace is told it.
+    pub abi_kind: u32,
     pub usable: bool,
     /// Backed by RAM (as opposed to reserved or device address space).
     pub ram: bool,
@@ -67,7 +71,19 @@ impl From<&&Entry> for MapEntry {
             _ if ram => DirectMap::ReadWrite,
             _ => DirectMap::None,
         };
+        let abi_kind = match entry.entry_type {
+            EntryType::USABLE => memory::USABLE,
+            EntryType::RESERVED => memory::RESERVED,
+            EntryType::ACPI_RECLAIMABLE => memory::ACPI_RECLAIMABLE,
+            EntryType::ACPI_NVS => memory::ACPI_NVS,
+            EntryType::BAD_MEMORY => memory::BAD,
+            EntryType::BOOTLOADER_RECLAIMABLE => memory::BOOTLOADER,
+            EntryType::EXECUTABLE_AND_MODULES => memory::KERNEL_AND_MODULES,
+            EntryType::FRAMEBUFFER => memory::FRAMEBUFFER,
+            _ => memory::OTHER,
+        };
         MapEntry {
+            abi_kind,
             base: entry.base,
             len: entry.length,
             kind,
@@ -82,8 +98,8 @@ impl From<&&Entry> for MapEntry {
 const MAX_MAP_ENTRIES: usize = 128;
 
 /// The kernel's own copy of the memory map. The bootloader's lives in memory
-/// the kernel reclaims.
-#[derive(Clone, Copy)]
+/// the kernel reclaims. It is several KiB, so it is built once, in static
+/// memory, and passed by reference.
 pub struct MemoryMap {
     entries: [MapEntry; MAX_MAP_ENTRIES],
     len: usize,
@@ -94,6 +110,7 @@ impl MemoryMap {
         base: 0,
         len: 0,
         kind: "",
+        abi_kind: memory::OTHER,
         usable: false,
         ram: false,
         bootloader: false,
@@ -105,8 +122,19 @@ impl MemoryMap {
     }
 }
 
+struct MapCell(UnsafeCell<MemoryMap>);
+
+// SAFETY: written only by `boot_memory`, which runs once, before it hands out
+// the only references.
+unsafe impl Sync for MapCell {}
+
+static MAP: MapCell = MapCell(UnsafeCell::new(MemoryMap {
+    entries: [MemoryMap::EMPTY; MAX_MAP_ENTRIES],
+    len: 0,
+}));
+
 pub struct BootMemory {
-    pub map: MemoryMap,
+    pub map: &'static MemoryMap,
     pub plan: Plan,
     /// Storage for the pool's frame bitmap: the first bytes of the pool.
     pub pool_bitmap: &'static mut [u64],
@@ -141,10 +169,10 @@ pub fn boot_memory() -> Result<BootMemory, BootMemoryError> {
     if entries.len() > MAX_MAP_ENTRIES {
         return Err(BootMemoryError::MemoryMapTooLong);
     }
-    let mut map = MemoryMap {
-        entries: [MemoryMap::EMPTY; MAX_MAP_ENTRIES],
-        len: entries.len(),
-    };
+    // SAFETY: `TAKEN` makes this the only access, and no reference to the
+    // map exists yet.
+    let map = unsafe { &mut *MAP.0.get() };
+    map.len = entries.len();
     for (slot, entry) in map.entries.iter_mut().zip(entries) {
         *slot = MapEntry::from(entry);
     }

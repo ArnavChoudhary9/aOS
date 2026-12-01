@@ -4,6 +4,7 @@
 mod acpi;
 pub mod backtrace;
 pub mod boot;
+pub mod bootstack;
 pub mod cpu;
 pub mod entry;
 pub mod gdt;
@@ -16,7 +17,7 @@ pub mod kspace;
 mod lapic;
 mod mmio;
 pub mod msr;
-mod paging;
+pub mod paging;
 pub mod percpu;
 pub mod physmem;
 mod pic;

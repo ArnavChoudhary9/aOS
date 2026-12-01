@@ -17,7 +17,7 @@ static POOL: SpinLock<Option<Pool>> = SpinLock::new(None);
 
 /// Log the memory map, reserve the kernel pool and record free RAM. Returns
 /// the kernel's copy of the map.
-pub fn init() -> MemoryMap {
+pub fn init() -> &'static MemoryMap {
     let BootMemory {
         map,
         plan,

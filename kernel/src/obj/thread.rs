@@ -25,8 +25,8 @@ pub enum ThreadState {
 pub struct UserStart {
     pub rip: u64,
     pub rsp: u64,
-    /// Passed in RDI.
-    pub arg: u64,
+    /// Passed in RDI and RSI.
+    pub args: [u64; 2],
 }
 
 const LINE: usize = 96;

@@ -1,14 +1,11 @@
-//! Links the program at a fixed address, so that it can be turned into a flat
-//! binary and copied into memory as is.
+//! Links the program with the userspace linker script.
 
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-    println!("cargo:rerun-if-changed=user.ld");
+    let script = format!("{dir}/../../libs/libaos/user.ld");
+    println!("cargo:rerun-if-changed={script}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("none") {
-        println!("cargo:rustc-link-arg-bins=-T{dir}/user.ld");
-        // The target's code is position-independent. Linking it as a fixed
-        // executable resolves every address now: nothing relocates a flat
-        // binary later.
-        println!("cargo:rustc-link-arg-bins=--no-pie");
+        println!("cargo:rustc-link-arg-bins=-T{script}");
+        println!("cargo:rustc-link-arg-bins=-zmax-page-size=4096");
     }
 }

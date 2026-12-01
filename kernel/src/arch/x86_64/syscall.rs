@@ -180,12 +180,13 @@ extern "C" fn handle(frame: &mut SyscallFrame) {
 }
 
 /// Leave the kernel for the first time in this thread: run user code at `rip`
-/// with the stack at `rsp` and `arg` in RDI. Every other register is zero.
+/// with the stack at `rsp` and `args` in RDI and RSI. Every other register
+/// is zero.
 ///
 /// Safe for the kernel whatever the arguments are: in ring 3, code can touch
 /// only what its address space lets it, and a bad address just faults.
 /// Whatever is on this kernel stack is abandoned.
-pub fn enter_user(rip: u64, rsp: u64, arg: u64) -> ! {
+pub fn enter_user(rip: u64, rsp: u64, args: [u64; 2]) -> ! {
     // SAFETY: an `iretq` frame for ring 3 with interrupts on. They are off
     // from `cli` until then, so nothing can arrive between `swapgs`, which
     // gives GS to the user, and the privilege change.
@@ -201,7 +202,6 @@ pub fn enter_user(rip: u64, rsp: u64, arg: u64) -> ! {
             "xor ebx, ebx",
             "xor ecx, ecx",
             "xor edx, edx",
-            "xor esi, esi",
             "xor ebp, ebp",
             "xor r8d, r8d",
             "xor r9d, r9d",
@@ -219,7 +219,8 @@ pub fn enter_user(rip: u64, rsp: u64, arg: u64) -> ! {
             rflags = const (RFLAGS_IF | 2),
             cs = const gdt::USER_CS as u64,
             rip = in(reg) rip,
-            in("rdi") arg,
+            in("rdi") args[0],
+            in("rsi") args[1],
             options(noreturn),
         )
     }

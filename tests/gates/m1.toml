@@ -3,6 +3,9 @@
 # system calls, that each has its own memory, and that hostile CPU flags don't
 # hurt the kernel; the kernel checks that nothing leaks.
 name = "m1"
+# Both processes then have their data at the same address, so the program's
+# check that its data is its own tests that the address spaces are separate.
+cmdline = "aslr=off"
 timeout = "60s"
 
 [kernel]

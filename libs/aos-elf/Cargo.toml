@@ -1,0 +1,7 @@
+[package]
+name = "aos-elf"
+description = "A strict ELF64 parser for the programs aOS loads"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

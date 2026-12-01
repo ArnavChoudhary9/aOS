@@ -1,5 +1,6 @@
 //! The user-mode test program. The kernel starts a thread in it with a
-//! **mode** saying what to try; the modes match `kernel/src/user_test.rs`.
+//! **mode** saying what to try (the modes match `kernel/src/user_test.rs`)
+//! and the address of something in the kernel for it to try to reach.
 //!
 //! The printing modes check, from user mode, that the kernel keeps its side
 //! of the bargain: registers survive system calls and preemption, nothing
@@ -12,10 +13,18 @@
 mod sys;
 
 use core::arch::asm;
+use core::hint::black_box;
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicU64, Ordering};
 
-/// A writable page, at the same address in every address space.
-const DATA: *mut u64 = 0x60_0000 as *mut u64;
+/// Writable memory, in `.bss`. With `aslr=off` every address space has it at
+/// the same address, each with its own page.
+static MARK: AtomicU64 = AtomicU64::new(0);
+/// The address of something in the kernel, from the kernel. It is mapped, in
+/// every address space: refusing it means something.
+static KERNEL_ADDRESS: AtomicU64 = AtomicU64::new(0);
+/// In read-only memory.
+static READ_ONLY: [u8; 9] = *b"read only";
 
 /// `u1`: prints with `debug_putc`, one system call per byte.
 const PRINT_BY_BYTE: u64 = 1;
@@ -37,23 +46,33 @@ const WRITE_READ_ONLY: u64 = 12;
 /// `sidt` and `sgdt` would reveal where the kernel's tables are.
 const STORE_IDT: u64 = 13;
 const STORE_GDT: u64 = 14;
-/// A page every address space has, mapped read-only.
-const READ_ONLY: *mut u8 = 0x50_0000 as *mut u8;
 
 const LINES: u64 = 10;
 /// Between lines, without a system call: about 30 ms, less than a turn.
 const PAUSE_CYCLES: u64 = 100_000_000;
 
-/// The address of something in the kernel, which the kernel leaves at the
-/// start of the data page. It is mapped, in every address space.
 fn kernel_address() -> u64 {
-    // SAFETY: the data page is mapped, and nothing has written to it yet.
-    unsafe { DATA.read_volatile() }
+    KERNEL_ADDRESS.load(Ordering::Relaxed)
+}
+
+/// `MARK`, to read and write past the optimizer: the point is what memory
+/// holds, not what the compiler remembers.
+fn mark() -> *mut u64 {
+    black_box(MARK.as_ptr())
+}
+
+/// One past the last page of the program. Nothing is mapped there.
+fn image_end() -> u64 {
+    unsafe extern "C" {
+        static __image_end: u8;
+    }
+    // Only the symbol's address is used.
+    &raw const __image_end as u64
 }
 
 #[unsafe(no_mangle)]
-#[unsafe(link_section = ".text.start")]
-extern "C" fn _start(mode: u64) -> ! {
+extern "C" fn _start(mode: u64, kernel_address_: u64) -> ! {
+    KERNEL_ADDRESS.store(kernel_address_, Ordering::Relaxed);
     match mode {
         PRINT_BY_BYTE => printer(1),
         PRINT_BY_LINE => printer(2),
@@ -71,7 +90,7 @@ extern "C" fn _start(mode: u64) -> ! {
         WRITE_CODE => {
             say("isolation: writing to code");
             // SAFETY: meant to fault.
-            unsafe { (_start as extern "C" fn(u64) -> ! as *mut u8).write_volatile(0xC3) };
+            unsafe { (_start as extern "C" fn(u64, u64) -> ! as *mut u8).write_volatile(0xC3) };
         }
         EXECUTE_STACK => {
             say("isolation: running the stack");
@@ -109,10 +128,11 @@ extern "C" fn _start(mode: u64) -> ! {
         }
         WRITE_READ_ONLY => {
             say("isolation: writing to read-only data");
+            let first = black_box(READ_ONLY.as_ptr()) as *mut u8;
             // SAFETY: reading it is fine; the write is meant to fault.
             unsafe {
-                check(READ_ONLY.read_volatile() == b'r', "read-only page contents");
-                READ_ONLY.write_volatile(b'w');
+                check(first.read_volatile() == b'r', "read-only contents");
+                first.write_volatile(b'w');
             }
         }
         _ => fail("unknown mode"),
@@ -222,8 +242,8 @@ fn printer(id: u64) {
     hello.send();
 
     let mark = 0xa05_0000 + id;
-    // SAFETY: the kernel mapped a writable page at `DATA`.
-    unsafe { DATA.write_volatile(mark) };
+    // SAFETY: `MARK` is ours and writable.
+    unsafe { self::mark().write_volatile(mark) };
     set_xmm(mark);
     for n in 0..LINES {
         let mut line = Line::new();
@@ -243,7 +263,7 @@ fn printer(id: u64) {
             core::hint::spin_loop();
         }
         // SAFETY: as above.
-        let data = unsafe { DATA.read_volatile() };
+        let data = unsafe { self::mark().read_volatile() };
         // Another address space has the same address, with its own page.
         check(data == mark, "data page changed");
         check(get_xmm() == mark, "XMM register changed");
@@ -257,7 +277,7 @@ fn bad_pointers() {
         (0x1000_0000, 8),            // nothing mapped there
         (0x0000_7fff_ffff_effc, 8),  // runs past the top of user memory
         (0xffff_ffff_ffff_fff8, 16), // address + length overflows
-        (0x60_0000 + 4096 - 4, 8),   // starts mapped, ends unmapped
+        (image_end() - 4, 8),        // starts mapped, ends unmapped
     ];
     for (address, len) in cases {
         check(
@@ -265,8 +285,11 @@ fn bad_pointers() {
             "a bad pointer was accepted",
         );
     }
-    check(sys::puts_raw(DATA as u64, 257) == sys::EINVAL, "too long");
-    check(sys::puts_raw(DATA as u64, u64::MAX) == sys::EINVAL, "huge");
+    check(sys::puts_raw(mark() as u64, 257) == sys::EINVAL, "too long");
+    check(
+        sys::puts_raw(mark() as u64, u64::MAX) == sys::EINVAL,
+        "huge",
+    );
     check(sys::unknown() == sys::ENOSYS, "an unknown system call");
     say("badptr: all refused");
 }

@@ -2,6 +2,7 @@
 //!
 //! ISO layout:
 //!   /boot/kernel.elf
+//!   /boot/rootsrv.elf         (a Limine module)
 //!   /boot/limine.conf
 //!   /boot/limine/limine-bios.sys
 //!   /boot/limine/limine-bios-cd.bin   (El Torito boot image)
@@ -11,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{Opts, Result, cmd, kbuild, limine, root, target_dir};
+use crate::{Opts, Result, cmd, kbuild, limine, root, target_dir, userbuild};
 
 /// Build the kernel and `target/aos.iso` with the stock `boot/limine.conf`.
 pub fn build_iso(opts: &Opts) -> Result<PathBuf> {
@@ -20,13 +21,14 @@ pub fn build_iso(opts: &Opts) -> Result<PathBuf> {
 
 /// Build the kernel and `target/aos.iso` with the given `limine.conf` text.
 pub fn build_iso_with(opts: &Opts, limine_conf: &str) -> Result<PathBuf> {
-    let kernel = kbuild::build_kernel(opts, &opts.features)?;
-    pack_iso(&kernel, limine_conf, &target_dir())
+    let programs = userbuild::build_all()?;
+    let kernel = kbuild::build_kernel(opts, &opts.features, &programs)?;
+    pack_iso(&kernel, &programs.rootsrv, limine_conf, &target_dir())
 }
 
-/// Pack `kernel` and `limine_conf` into `<work>/aos.iso`, staging files in
-/// `<work>/iso_root`. Returns the ISO path.
-pub fn pack_iso(kernel: &Path, limine_conf: &str, work: &Path) -> Result<PathBuf> {
+/// Pack `kernel`, `rootsrv` and `limine_conf` into `<work>/aos.iso`, staging
+/// files in `<work>/iso_root`. Returns the ISO path.
+pub fn pack_iso(kernel: &Path, rootsrv: &Path, limine_conf: &str, work: &Path) -> Result<PathBuf> {
     cmd::require_tool("xorriso", "sudo dnf install xorriso")?;
     let limine = limine::ensure()?;
 
@@ -37,6 +39,7 @@ pub fn pack_iso(kernel: &Path, limine_conf: &str, work: &Path) -> Result<PathBuf
     }
     let boot = iso_root.join("boot");
     cmd::copy(kernel, &boot.join("kernel.elf"))?;
+    cmd::copy(rootsrv, &boot.join("rootsrv.elf"))?;
     std::fs::write(boot.join("limine.conf"), limine_conf)
         .map_err(|e| format!("write limine.conf: {e}"))?;
     for file in ["limine-bios.sys", "limine-bios-cd.bin"] {

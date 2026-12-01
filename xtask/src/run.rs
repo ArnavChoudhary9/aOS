@@ -8,8 +8,10 @@ use crate::{Opts, Result, cmd, gdb, image, qemu, target_dir};
 pub fn run(opts: &Opts) -> Result {
     let mut conf = image::read_limine_conf()?;
     if opts.gdb {
-        // Debug at the link address so the ELF's symbols match exactly.
+        // Debug at the link address so the ELF's symbols match exactly, and
+        // with userspace at fixed addresses too.
         conf = image::set_option(&conf, "kaslr", "no")?;
+        conf = image::with_cmdline(&conf, "aslr=off")?;
     }
     let iso = image::build_iso_with(opts, &conf)?;
     let log = gdb::run_log();
@@ -24,7 +26,9 @@ pub fn run(opts: &Opts) -> Result {
             .arg(target_dir().join("qemu-int.log"));
     }
     if opts.gdb {
-        eprintln!("xtask: QEMU paused with KASLR off; run `cargo xtask gdb` in another terminal");
+        eprintln!(
+            "xtask: QEMU paused with KASLR and ASLR off; run `cargo xtask gdb` in another terminal"
+        );
         q.args(["-s", "-S"]);
     }
     q.args(&opts.qemu_extra);

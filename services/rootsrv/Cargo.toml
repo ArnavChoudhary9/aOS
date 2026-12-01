@@ -1,0 +1,13 @@
+[package]
+name = "rootsrv"
+description = "The first userspace process. For now it only checks what it was given"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "rootsrv"
+test = false
+bench = false
+
+[dependencies]
+aos-abi = { path = "../../libs/aos-abi" }

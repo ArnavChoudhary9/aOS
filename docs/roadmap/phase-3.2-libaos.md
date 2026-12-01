@@ -22,6 +22,7 @@ A runtime that every userspace program links. It provides a standard entry point
 - Every program, services included, uses `aos::main!`. No other crate defines `_start`.
 - Stack alignment: the SysV ABI wants `rsp % 16 == 8` at function entry, so `_start` aligns before calling into Rust.
 - Capability slots 10–15 are reserved for future use.
+- **From 1.7:** the user linker script is `libs/libaos/user.ld`, and `services/rootsrv/build.rs` shows how a program uses it. The entry point gets RDI and RSI from the kernel (rootsrv: bootinfo address, 0).
 
 ## Out of scope
 

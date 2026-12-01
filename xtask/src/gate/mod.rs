@@ -10,6 +10,9 @@
 //! `expect_exit = "failure"` (35). A timeout, an early exit, or any other
 //! status is a failure.
 //!
+//! With `runs = N` the same image boots N times (logs in `run-1/`, …), each
+//! of which must pass; `[[assert_differ]]` then compares captured values.
+//!
 //! If the COM2 log contains a kernel backtrace (`bt:` lines), it is
 //! symbolized against the gate's kernel ELF and printed after the result.
 
@@ -30,7 +33,7 @@ use std::time::{Duration, Instant};
 use matcher::Matcher;
 use spec::{Spec, Stream};
 
-use crate::{Opts, Result, cmd, image, kbuild, qemu, root, symbolize, target_dir};
+use crate::{Opts, Result, cmd, image, kbuild, qemu, root, symbolize, target_dir, userbuild};
 
 /// QEMU exit status when the guest writes 0x10 to isa-debug-exit.
 const QEMU_SUCCESS: i32 = (0x10 << 1) | 1;
@@ -113,13 +116,55 @@ fn run_gate(name: &str, opts: &Opts) -> Result {
         std::fs::remove_dir_all(&work).map_err(|e| format!("clean {}: {e}", work.display()))?;
     }
     std::fs::create_dir_all(&work).map_err(|e| format!("mkdir {}: {e}", work.display()))?;
-    let built = kbuild::build_kernel(opts, &spec.features)?;
+    let programs = userbuild::build_all()?;
+    let built = kbuild::build_kernel(opts, &spec.features, &programs)?;
     let kernel = work.join("kernel.elf");
     cmd::copy(&built, &kernel)?;
     let conf = image::with_cmdline(&image::read_limine_conf()?, &spec.kernel_cmdline())?;
-    let iso = image::pack_iso(&kernel, &conf, &work)?;
+    let iso = image::pack_iso(&kernel, &programs.rootsrv, &conf, &work)?;
 
-    // Boot it.
+    // What each run captured, in the order of `spec.captures`.
+    let mut captured: Vec<Vec<String>> = Vec::new();
+    for run in 1..=spec.runs {
+        let (dir, which) = if spec.runs == 1 {
+            (work.clone(), String::new())
+        } else {
+            let dir = work.join(format!("run-{run}"));
+            std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+            (dir, format!("  run {run} of {}:\n", spec.runs))
+        };
+        let values = boot(&spec, opts, &iso, &kernel, &dir).map_err(|e| format!("{which}{e}"))?;
+        captured.push(values);
+    }
+    check_differ(&spec, &captured)
+}
+
+/// Each value `assert_differ` names must be different in every run.
+fn check_differ(spec: &Spec, captured: &[Vec<String>]) -> Result {
+    for name in &spec.assert_differ {
+        let column = spec
+            .captures
+            .iter()
+            .position(|(_, n)| n == name)
+            .expect("the spec checked the name");
+        let values: Vec<&str> = captured.iter().map(|run| run[column].as_str()).collect();
+        let repeated = values
+            .iter()
+            .enumerate()
+            .any(|(i, v)| values[..i].contains(v));
+        if repeated {
+            return Err(format!(
+                "  assert_differ: \"{name}\" repeated across runs: {}",
+                values.join(", ")
+            ));
+        }
+        eprintln!("  {name} differed in every run: {}", values.join(", "));
+    }
+    Ok(())
+}
+
+/// Boot the image once and judge it. Returns what was captured.
+fn boot(spec: &Spec, opts: &Opts, iso: &Path, kernel: &Path, work: &Path) -> Result<Vec<String>> {
     let com1_log = work.join("com1.log");
     let com2_log = work.join("com2.log");
     File::create(&com2_log).map_err(|e| format!("create {}: {e}", com2_log.display()))?;
@@ -127,7 +172,7 @@ fn run_gate(name: &str, opts: &Opts) -> Result {
     let stderr_file =
         File::create(&stderr_log).map_err(|e| format!("create {}: {e}", stderr_log.display()))?;
 
-    let mut q = qemu::base_command(&iso, opts.tcg)?;
+    let mut q = qemu::base_command(iso, opts.tcg)?;
     q.args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"])
         .args(["-serial", "stdio"])
         .arg("-serial")
@@ -147,7 +192,7 @@ fn run_gate(name: &str, opts: &Opts) -> Result {
         spawn_file_tailer(com2_log.clone(), Stream::Com2, tx, stop.clone()),
     ];
 
-    let run = watch(&spec, &mut child, &rx);
+    let run = watch(spec, &mut child, &rx);
 
     // Collect any output still in flight, then judge.
     stop.store(true, Ordering::Relaxed);
@@ -156,11 +201,20 @@ fn run_gate(name: &str, opts: &Opts) -> Result {
     }
     let mut state = run.state;
     while let Ok((stream, line)) = rx.try_recv() {
-        state.push(&spec, stream, &line);
+        state.push(spec, stream, &line);
     }
 
-    print_backtrace(&com2_log, &kernel);
-    judge(&spec, &state, run.end, &work, &stderr_log)
+    print_backtrace(&com2_log, kernel);
+    judge(spec, &state, run.end, work, &stderr_log)?;
+    Ok(spec
+        .captures
+        .iter()
+        .map(|&(i, _)| {
+            // `judge` passed, so every expectation matched. A group the
+            // match didn't use captures nothing.
+            state.matcher.group(i).unwrap_or_default().to_string()
+        })
+        .collect())
 }
 
 /// Print a symbolized backtrace if the kernel logged one.

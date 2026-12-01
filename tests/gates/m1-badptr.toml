@@ -14,7 +14,7 @@ re = 'INFO  kernel: syscall: debug_puts: EFAULT for 8 bytes at 0xffffffff[0-9a-f
 re = 'INFO  kernel: syscall: debug_puts: EFAULT for 8 bytes at 0x10000000$'
 
 [[expect]]
-re = 'INFO  kernel: syscall: debug_puts: EFAULT for 8 bytes at 0x600ffc$'
+re = 'INFO  kernel: syscall: debug_puts: EFAULT for 8 bytes at 0x[0-9a-f]+ffc$'
 
 [[expect]]
 re = 'INFO  kernel: user: badptr: all refused$'

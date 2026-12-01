@@ -8,20 +8,39 @@ use regex::Regex;
 pub struct Matcher<'a> {
     expect: &'a [Regex],
     next: usize,
+    /// (expectation index, what its group 1 matched), for those with groups.
+    groups: Vec<(usize, String)>,
 }
 
 impl<'a> Matcher<'a> {
     pub fn new(expect: &'a [Regex]) -> Self {
-        Self { expect, next: 0 }
+        Self {
+            expect,
+            next: 0,
+            groups: Vec::new(),
+        }
     }
 
     /// Feed one line; returns true if it advanced the matcher.
     pub fn feed(&mut self, line: &str) -> bool {
         let start = self.next;
-        while self.next < self.expect.len() && self.expect[self.next].is_match(line) {
+        while self.next < self.expect.len()
+            && let Some(found) = self.expect[self.next].captures(line)
+        {
+            if let Some(group) = found.get(1) {
+                self.groups.push((self.next, group.as_str().to_string()));
+            }
             self.next += 1;
         }
         self.next > start
+    }
+
+    /// What group 1 of expectation `index` matched.
+    pub fn group(&self, index: usize) -> Option<&str> {
+        self.groups
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, g)| g.as_str())
     }
 
     pub fn done(&self) -> bool {
@@ -73,6 +92,22 @@ mod tests {
         let (i, re) = m.pending().unwrap();
         assert_eq!((i, re.as_str()), (2, "y"));
         assert_eq!(m.matched(), 1);
+    }
+
+    #[test]
+    fn remembers_what_groups_matched() {
+        let e = res(&["a=(\\d+)", "plain", "b=(\\d+)"]);
+        let mut m = Matcher::new(&e);
+        for line in ["a=1", "a=2", "plain", "b=3"] {
+            m.feed(line);
+        }
+        assert_eq!(
+            m.group(0),
+            Some("1"),
+            "the line that matched, not a later one"
+        );
+        assert_eq!(m.group(1), None);
+        assert_eq!(m.group(2), Some("3"));
     }
 
     #[test]
