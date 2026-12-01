@@ -19,23 +19,43 @@ pub struct Quota {
     used: [u32; ObjType::COUNT],
     pt_limit: u32,
     pt_used: u32,
+    page_limit: u32,
+    pages_used: u32,
+}
+
+/// Kernel memory an object takes beyond its slab slot, in pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Charge {
+    /// Memory of its own: a thread's stack, a capability table's slots.
+    pub pages: u32,
+    /// Page tables.
+    pub pt_pages: u32,
 }
 
 impl Quota {
     /// A quota with these limits on each object type (indexed by `ObjType`)
-    /// and on page-table pages.
+    /// and on page-table pages. No other memory is allowed: see
+    /// [`with_pages`](Self::with_pages).
     pub const fn new(limits: [u32; ObjType::COUNT], pt_pages: u32) -> Self {
         Quota {
             limits,
             used: [0; ObjType::COUNT],
             pt_limit: pt_pages,
             pt_used: 0,
+            page_limit: 0,
+            pages_used: 0,
         }
+    }
+
+    /// Allow `pages` pages of memory that objects take for themselves.
+    pub const fn with_pages(mut self, pages: u32) -> Self {
+        self.page_limit = pages;
+        self
     }
 
     /// The kernel's own quota. Slab capacities and the pool still apply.
     pub const fn unlimited() -> Self {
-        Self::new([u32::MAX; ObjType::COUNT], u32::MAX)
+        Self::new([u32::MAX; ObjType::COUNT], u32::MAX).with_pages(u32::MAX)
     }
 
     pub fn used(&self, ty: ObjType) -> u32 {
@@ -46,8 +66,12 @@ impl Quota {
         self.pt_used
     }
 
+    pub fn pages_used(&self) -> u32 {
+        self.pages_used
+    }
+
     pub fn is_unused(&self) -> bool {
-        self.pt_used == 0 && self.used.iter().all(|&n| n == 0)
+        self.pt_used == 0 && self.pages_used == 0 && self.used.iter().all(|&n| n == 0)
     }
 
     /// Count one more object of type `ty`, unless that exceeds the limit.
@@ -88,6 +112,31 @@ impl Quota {
             .checked_sub(pages)
             .expect("page-table refund without a charge");
     }
+
+    /// Count one object and its memory, all or nothing.
+    fn charge_object(&mut self, ty: ObjType, charge: Charge) -> Result<(), QuotaExceeded> {
+        let pages = self
+            .pages_used
+            .checked_add(charge.pages)
+            .filter(|&n| n <= self.page_limit)
+            .ok_or(QuotaExceeded)?;
+        self.charge(ty)?;
+        if let Err(e) = self.charge_pt_pages(charge.pt_pages) {
+            self.refund(ty);
+            return Err(e);
+        }
+        self.pages_used = pages;
+        Ok(())
+    }
+
+    fn refund_object(&mut self, ty: ObjType, charge: Charge) {
+        self.refund(ty);
+        self.refund_pt_pages(charge.pt_pages);
+        self.pages_used = self
+            .pages_used
+            .checked_sub(charge.pages)
+            .expect("page refund without a charge");
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,15 +146,51 @@ pub struct QuotaExceeded;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QuotaRef(pub ObjRef);
 
-/// An object together with the quota that paid for it.
-pub struct Owned<T> {
+/// What the kernel keeps about every object, whatever its type.
+#[derive(Clone, Copy, Debug)]
+pub struct Header {
     owner: QuotaRef,
+    charge: Charge,
+    /// Capabilities keeping it alive. Objects the kernel manages itself have
+    /// none.
+    caps: u32,
+}
+
+impl Header {
+    pub fn owner(&self) -> QuotaRef {
+        self.owner
+    }
+
+    pub fn caps(&self) -> u32 {
+        self.caps
+    }
+
+    pub fn add_cap(&mut self) {
+        self.caps = self.caps.checked_add(1).expect("too many capabilities");
+    }
+
+    /// `true` if that was the last.
+    ///
+    /// # Panics
+    /// If there was none: a kernel bug.
+    pub fn drop_cap(&mut self) -> bool {
+        self.caps = self
+            .caps
+            .checked_sub(1)
+            .expect("dropped a capability that wasn't counted");
+        self.caps == 0
+    }
+}
+
+/// An object together with its [`Header`].
+pub struct Owned<T> {
+    pub header: Header,
     pub object: T,
 }
 
 impl<T> Owned<T> {
     pub fn owner(&self) -> QuotaRef {
-        self.owner
+        self.header.owner
     }
 }
 
@@ -117,6 +202,8 @@ pub enum CreateError {
     QuotaExceeded,
     /// Every slot of this type is taken, system-wide.
     SlabFull,
+    /// There is no memory left for it.
+    OutOfMemory,
 }
 
 /// Charge `owner` and put `object` in `slab`. On failure nothing changes.
@@ -127,10 +214,30 @@ pub fn create<T>(
     owner: QuotaRef,
     object: T,
 ) -> Result<ObjRef, CreateError> {
+    create_charged(quotas, slab, ty, owner, Charge::default(), object)
+}
+
+/// [`create`] for an object that takes memory of its own. The memory is
+/// refunded with the object.
+pub fn create_charged<T>(
+    quotas: &mut Slab<'_, Quota>,
+    slab: &mut Slab<'_, Owned<T>>,
+    ty: ObjType,
+    owner: QuotaRef,
+    charge: Charge,
+    object: T,
+) -> Result<ObjRef, CreateError> {
     let quota = quotas.get_mut(owner.0).ok_or(CreateError::NoSuchQuota)?;
-    quota.charge(ty).map_err(|_| CreateError::QuotaExceeded)?;
-    slab.alloc(Owned { owner, object }).map_err(|_| {
-        quota.refund(ty);
+    quota
+        .charge_object(ty, charge)
+        .map_err(|_| CreateError::QuotaExceeded)?;
+    let header = Header {
+        owner,
+        charge,
+        caps: 0,
+    };
+    slab.alloc(Owned { header, object }).map_err(|_| {
+        quota.refund_object(ty, charge);
         CreateError::SlabFull
     })
 }
@@ -138,18 +245,20 @@ pub fn create<T>(
 /// Remove the object `r` names and refund its owner. `None` if `r` is stale.
 ///
 /// # Panics
-/// If the owner's quota no longer exists, which [`remove_quota`] prevents.
+/// If capabilities still count for it, or the owner's quota no longer exists,
+/// which [`remove_quota`] prevents.
 pub fn destroy<T>(
     quotas: &mut Slab<'_, Quota>,
     slab: &mut Slab<'_, Owned<T>>,
     ty: ObjType,
     r: ObjRef,
 ) -> Option<T> {
-    let Owned { owner, object } = slab.free(r)?;
+    let Owned { header, object } = slab.free(r)?;
+    assert_eq!(header.caps, 0, "destroyed an object that has capabilities");
     quotas
-        .get_mut(owner.0)
+        .get_mut(header.owner.0)
         .expect("a quota outlives its objects")
-        .refund(ty);
+        .refund_object(ty, header.charge);
     Some(object)
 }
 
@@ -251,6 +360,60 @@ mod tests {
             Err(CreateError::SlabFull)
         );
         assert_eq!(quotas.get(q.0).unwrap().used(ty), 1);
+    }
+
+    #[test]
+    fn memory_is_charged_all_or_nothing_and_refunded() {
+        let (mut qs, mut os) = (storage(1), storage(4));
+        let mut quotas = Slab::new(&mut qs);
+        let mut slab = Slab::new(&mut os);
+        let ty = ObjType::Thread;
+        let q = quotas.alloc(Quota::new(limits(ty, 3), 1).with_pages(10));
+        let q = QuotaRef(q.ok().unwrap());
+        let big = Charge {
+            pages: 8,
+            pt_pages: 1,
+        };
+        let first = create_charged(&mut quotas, &mut slab, ty, q, big, ()).unwrap();
+        for charge in [
+            Charge {
+                pages: 3,
+                pt_pages: 0,
+            },
+            Charge {
+                pages: 0,
+                pt_pages: 1,
+            },
+            Charge {
+                pages: u32::MAX,
+                pt_pages: 0,
+            },
+        ] {
+            assert_eq!(
+                create_charged(&mut quotas, &mut slab, ty, q, charge, ()),
+                Err(CreateError::QuotaExceeded)
+            );
+        }
+        let used = quotas.get(q.0).unwrap();
+        assert_eq!(
+            (used.used(ty), used.pages_used(), used.pt_pages_used()),
+            (1, 8, 1),
+            "a refusal charges nothing"
+        );
+        destroy(&mut quotas, &mut slab, ty, first);
+        assert!(quotas.get(q.0).unwrap().is_unused());
+    }
+
+    #[test]
+    #[should_panic(expected = "has capabilities")]
+    fn destroying_an_object_with_capabilities_is_a_bug() {
+        let (mut qs, mut os) = (storage(1), storage(1));
+        let mut quotas = Slab::new(&mut qs);
+        let mut slab = Slab::new(&mut os);
+        let q = QuotaRef(quotas.alloc(Quota::unlimited()).ok().unwrap());
+        let r = create(&mut quotas, &mut slab, ObjType::Reply, q, ()).unwrap();
+        slab.get_mut(r).unwrap().header.add_cap();
+        destroy(&mut quotas, &mut slab, ObjType::Reply, r);
     }
 
     #[test]

@@ -35,6 +35,10 @@ re = 'INFO  kernel: sched: block and wake ok, higher priority preempts at once$'
 [[expect]]
 re = 'INFO  kernel: sched: 200 threads came and went without using more memory$'
 
+# Phase 2.2: never started, ready, blocked and exited threads.
+[[expect]]
+re = 'INFO  kernel: sched: deleting its last capability ends a thread in any state$'
+
 [[expect]]
 re = 'INFO  kernel: sched: done$'
 

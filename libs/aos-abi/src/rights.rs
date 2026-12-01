@@ -25,6 +25,11 @@ impl Rights {
         }
     }
 
+    /// The rights among `bits` that have a meaning.
+    pub const fn from_bits_truncate(bits: u32) -> Rights {
+        Rights(bits & Self::ALL.0)
+    }
+
     pub const fn bits(self) -> u32 {
         self.0
     }
@@ -86,5 +91,6 @@ mod tests {
         assert_eq!(rw & (Rights::WRITE | Rights::CALL), Rights::WRITE);
         assert_eq!(Rights::from_bits(31), Some(Rights::ALL));
         assert_eq!(Rights::from_bits(32), None);
+        assert_eq!(Rights::from_bits_truncate(33), Rights::READ);
     }
 }

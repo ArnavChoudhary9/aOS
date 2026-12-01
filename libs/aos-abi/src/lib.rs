@@ -25,6 +25,10 @@
 //! **A register that carries no result is preserved.** So a system call that
 //! receives nothing changes only RAX, RCX and R11.
 //!
+//! Calls that carry no message take their arguments **in order** in RDI,
+//! RSI, RDX, R10 and R8, and return any values in RDI, RSI and RDX. Each one
+//! is listed with [`Syscall`].
+//!
 //! The six **message registers** MR0–MR5 hold the first
 //! [`FAST_PAYLOAD`] bytes of a message's payload, little-endian, MR0 first. The
 //! rest travels in the [`IpcBuffer`].
@@ -51,6 +55,7 @@ mod ipc_buffer;
 mod message;
 mod object;
 mod rights;
+pub mod rootsrv_slots;
 mod syscall;
 
 pub use error::Error;
@@ -65,3 +70,6 @@ pub use syscall::{DebugSyscall, Syscall};
 /// The kernel interface version, (major, minor). A program built for major N
 /// runs on any kernel with major N and at least its minor.
 pub const KABI_VERSION: (u16, u16) = (1, 0);
+
+/// The most slots a capability table can have.
+pub const MAX_CAPTABLE_SLOTS: usize = 4096;

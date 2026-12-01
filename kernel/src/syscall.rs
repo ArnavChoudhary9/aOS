@@ -6,28 +6,56 @@ use aos_abi::{DebugSyscall, Error, Syscall};
 
 use crate::arch::x86_64::usercopy;
 use crate::boot::rootsrv;
-use crate::sched;
+use crate::{caps, sched};
 
-/// Carry out system call `number` for the current thread, with its first two
-/// argument registers (RDI and RSI). What it returns goes to RAX. Runs with
-/// interrupts on.
-pub fn dispatch(number: u64, a0: u64, a1: u64) -> Error {
+/// The registers that carry arguments and results, in the order calls
+/// without a message take them. All go back to the user, so a call changes
+/// only those that carry a result.
+pub struct Args {
+    pub rdi: u64,
+    pub rsi: u64,
+    pub rdx: u64,
+    pub r10: u64,
+    pub r8: u64,
+}
+
+/// Carry out system call `number` for the current thread. The result goes to
+/// RAX. Runs with interrupts on.
+pub fn dispatch(number: u64, args: &mut Args) -> Error {
     let Some(call) = Syscall::from_raw(number) else {
-        return debug(number, a0, a1);
+        return debug(number, args.rdi, args.rsi);
     };
-    match call {
+    let Args {
+        rdi,
+        rsi,
+        rdx,
+        r10,
+        r8,
+    } = *args;
+    let result = match call {
         Syscall::DebugPutc => {
-            sched::console_write(&[a0 as u8]);
-            Error::Ok
+            sched::console_write(&[rdi as u8]);
+            Ok(())
         }
         Syscall::Yield => {
             sched::yield_now();
-            Error::Ok
+            Ok(())
         }
         Syscall::ThreadExit => sched::exit(),
+        Syscall::CapCopy => caps::mint(rdi, rsi, rdx, r10, 0),
+        Syscall::CapMint => caps::mint(rdi, rsi, rdx, r10, r8),
+        Syscall::CapDelete => caps::delete(rdi),
+        Syscall::CapRevoke => caps::revoke(rdi),
+        Syscall::CapInfo => caps::info(rdi).map(|cap| {
+            args.rdi = cap.object.ty as u64;
+            args.rsi = cap.rights.bits().into();
+            args.rdx = cap.badge;
+        }),
+        Syscall::ObjCreate => caps::create(rdi, rsi, rdx),
         // The rest arrive in later M2 phases.
-        _ => Error::BadArg,
-    }
+        _ => Err(Error::BadArg),
+    };
+    result.err().unwrap_or(Error::Ok)
 }
 
 /// The calls outside kabi, and every number that means nothing.

@@ -3,6 +3,8 @@
 //! `arch::x86_64::switch`, in the entry with the same slot index, because
 //! handling them takes `unsafe`.
 
+use aos_kcore::slab::ObjRef;
+
 /// What a blocked thread is waiting for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockReason {
@@ -13,11 +15,17 @@ pub enum BlockReason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadState {
+    /// Created through a capability and never started. Phase 2.6 configures
+    /// and starts such threads.
+    Inactive,
     /// In the run queue.
     Ready,
     Running,
     // The reason is for debugging and, later, `thread_info` (2.6).
     Blocked(#[allow(dead_code)] BlockReason),
+    /// Finished, but capabilities to it remain: the object lasts until they
+    /// are gone.
+    Exited,
 }
 
 /// Where a user thread begins.
@@ -80,6 +88,11 @@ pub struct Thread {
     pub timeslice: u8,
     /// `None` for a kernel thread.
     pub user: Option<UserStart>,
+    /// Where its system calls look capabilities up. Not a counted reference:
+    /// if the table is destroyed, every slot becomes invalid.
+    pub captable: Option<ObjRef>,
+    /// The list of threads that lost their last capability.
+    pub next_doomed: Option<ObjRef>,
     pub line: LineBuffer,
 }
 
@@ -91,6 +104,8 @@ impl Thread {
             priority,
             timeslice,
             user: None,
+            captable: None,
+            next_doomed: None,
             line: LineBuffer::new(),
         }
     }

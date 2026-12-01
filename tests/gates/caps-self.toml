@@ -1,0 +1,19 @@
+# Phase 2.2: deleting the last capability to a thread destroys it, even the
+# one making the call. rootsrv does that to itself: it must simply stop, and
+# the kernel, which can't boot without it, says so.
+name = "caps-self"
+cmdline = "rootsrv=delete-self"
+timeout = "30s"
+expect_exit = "failure"
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: deleting the capability to this thread$'
+
+[[expect]]
+re = 'INFO  kernel: sched: rootsrv#\d+ deleted the last capability to itself$'
+
+[[expect]]
+re = 'ERROR kernel: PANIC at .*: boot: rootsrv ended without finishing the boot$'
+
+[[reject]]
+re = 'still running|user fault|EXCEPTION'

@@ -16,6 +16,14 @@ name = "aos-abi"
 version = "0.1.0"
 
 [[package]]
+name = "aos-caps"
+version = "0.1.0"
+dependencies = [
+ "aos-abi",
+ "aos-kcore",
+]
+
+[[package]]
 name = "aos-elf"
 version = "0.1.0"
 
@@ -63,6 +71,7 @@ name = "kernel"
 version = "0.1.0"
 dependencies = [
  "aos-abi",
+ "aos-caps",
  "aos-elf",
  "aos-kcore",
  "aos-loader",

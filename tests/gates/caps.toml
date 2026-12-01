@@ -1,0 +1,25 @@
+# Phase 2.2: rootsrv mints a read-only, badged copy of an endpoint, copies it
+# into a second table, revokes, and sees both copies gone. Bad calls and
+# table cycles are refused, running out is an error, and everything deleted is
+# given back.
+name = "caps"
+cmdline = "rootsrv=caps"
+timeout = "60s"
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: caps: revoke removed the copies in both tables$'
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: caps: bad calls refused, tables can.t form a cycle$'
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: caps: quota stops at [1-9]\d* tables, 128 spaces, 256 threads$'
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: caps: selftest ok$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
+
+[[reject]]
+re = 'FAILED|user fault|PANIC|EXCEPTION'

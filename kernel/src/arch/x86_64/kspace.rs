@@ -217,16 +217,25 @@ pub(super) fn tables() -> PageTables {
     with_tables(|t| *t)
 }
 
+/// Allocate a pool frame and map it read-write at `at`, which must be in a
+/// region reserved for such memory.
+fn try_map_new_frame(at: u64) -> Result<(), MapError> {
+    let frame = phys::alloc_frames(1).ok_or(MapError::OutOfMemory)?;
+    // SAFETY: a fresh frame, mapped in a region reserved for it. (It is also
+    // reachable through the direct map, which nothing uses for it while it is
+    // mapped here.)
+    let mapped = with_tables(|t| unsafe { t.map_4k(at, frame, KERNEL_RW) });
+    if mapped.is_err() {
+        phys::free_frames(frame, 1);
+    }
+    mapped
+}
+
 /// Allocate `pages` pool frames and map them read-write at `vaddr`.
 fn map_new_frames(vaddr: u64, pages: u64) {
     for page in 0..pages {
         let at = vaddr + page * FRAME_SIZE;
-        let frame = phys::alloc_frames(1).expect("paging: kernel pool exhausted");
-        // SAFETY: a fresh frame, mapped in a region reserved for it. (It is
-        // also reachable through the direct map, which nothing uses for it
-        // while it is mapped here.)
-        let result = with_tables(|t| unsafe { t.map_4k(at, frame, KERNEL_RW) });
-        must(result, "kernel memory", at);
+        must(try_map_new_frame(at), "kernel memory", at);
     }
 }
 
@@ -249,15 +258,35 @@ impl KernelStack {
 }
 
 /// Map a new `pages`-page kernel stack. Stacks are never freed yet.
+///
+/// # Panics
+/// If the pool runs out. For boot, which can't go on without.
 pub fn new_stack(pages: u64) -> KernelStack {
-    // The guard page is simply left unmapped.
+    try_new_stack(pages).expect("paging: kernel pool exhausted")
+}
+
+/// [`new_stack`], or `None` if the pool can't supply it. Then no frame is
+/// kept, except any new page table, which later mappings use.
+pub fn try_new_stack(pages: u64) -> Option<KernelStack> {
+    // The guard page is simply left unmapped. A failed attempt uses up its
+    // addresses; there are far more than could ever be needed.
     let guard = NEXT_STACK.fetch_add((pages + 1) * FRAME_SIZE, Ordering::SeqCst);
     let bottom = guard + FRAME_SIZE;
-    map_new_frames(bottom, pages);
-    KernelStack {
+    for page in 0..pages {
+        if try_map_new_frame(bottom + page * FRAME_SIZE).is_err() {
+            for mapped in 0..page {
+                // SAFETY: mapped just above, and no pointer to the stack
+                // exists yet.
+                let frame = with_tables(|t| unsafe { t.unmap_4k(bottom + mapped * FRAME_SIZE) });
+                phys::free_frames(frame.expect("paging: mapped just now"), 1);
+            }
+            return None;
+        }
+    }
+    Some(KernelStack {
         bottom,
         top: bottom + pages * FRAME_SIZE,
-    }
+    })
 }
 
 /// Whether `address` is in a guard page: inside the stack region handed out
