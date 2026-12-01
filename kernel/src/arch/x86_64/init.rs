@@ -101,7 +101,12 @@ pub fn init_boot_cpu() {
     unsafe { idt::load() };
     kinfo!("idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3");
     // SAFETY: single call, after this CPU's GDT and per-CPU data.
-    unsafe { syscall::init() };
-    kinfo!("syscall: enabled");
+    let umip = unsafe { syscall::init() };
+    if umip {
+        kinfo!("syscall: enabled, umip on");
+    } else {
+        kinfo!("syscall: enabled");
+        kwarn!("this CPU has no UMIP: user code can learn kernel addresses");
+    }
     READY.store(true, Ordering::SeqCst);
 }

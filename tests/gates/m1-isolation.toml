@@ -1,6 +1,7 @@
 # Phase 1.6: user code can't read kernel memory, change its own code or
-# read-only data, run its stack, use a null pointer, fake an interrupt or touch I/O ports. Each try
-# kills only the thread that made it.
+# read-only data, run its stack, use a null pointer, fake an interrupt, touch
+# I/O ports or ask where the kernel's tables are. Each try kills only the
+# thread that made it.
 name = "m1-isolation"
 timeout = "60s"
 
@@ -30,6 +31,13 @@ re = 'WARN  kernel: user fault #GP rip=0x40[0-9a-f]{4} err=0x0 thread=port-outpu
 
 [[expect]]
 re = 'WARN  kernel: user fault #PF rip=0x40[0-9a-f]{4} err=0x7 .*cr2=0x500000 thread=write-read-only#\d+$'
+
+# UMIP: user code can't ask where the kernel's tables are.
+[[expect]]
+re = 'WARN  kernel: user fault #GP rip=0x40[0-9a-f]{4} err=0x0 thread=store-idt#\d+$'
+
+[[expect]]
+re = 'WARN  kernel: user fault #GP rip=0x40[0-9a-f]{4} err=0x0 thread=store-gdt#\d+$'
 
 [[expect]]
 re = 'INFO  kernel: isolation: done, all forbidden accesses stopped, no memory lost$'

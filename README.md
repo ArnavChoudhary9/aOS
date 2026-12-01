@@ -20,7 +20,7 @@ The near-term goal is a QEMU virtual machine that boots to a shell, runs C progr
 - **Kernel objects:** each type has a fixed-size table, and every object counts against its process's quota, so one process can't use up kernel memory. No process exists yet; a boot self-check exercises both.
 - **Interrupts and time:** the kernel finds the interrupt controllers through ACPI and sets them up, then takes a timer interrupt every 10 ms. It measures the CPU clock at boot, so log timestamps are real milliseconds.
 - **Threads:** the kernel can run several threads, switching between them by priority and every 50 ms. Each has its own stack and floating-point registers. In a normal boot only the idle thread exists; `cargo xtask gate sched` shows two threads taking turns.
-- **User mode:** programs run in ring 3, each in its own address space, and talk to the kernel through system calls. They can't read or write kernel memory or use hardware; one that tries is killed and the rest carry on. A normal boot starts no program yet: `cargo xtask gate m1` runs test programs. (They can still learn where the kernel is; see [the limits](docs/phases/1.6.md#limits).)
+- **User mode:** programs run in ring 3, each in its own address space, and talk to the kernel through system calls. They can't read or write kernel memory or use hardware; one that tries is killed and the rest carry on. A normal boot starts no program yet: `cargo xtask gate m1` runs test programs. On CPUs with UMIP they also can't ask where the kernel's tables are, which would give away its randomized address.
 - **CPU exceptions:** a fault such as a page fault or double fault prints a decoded register dump and a backtrace, instead of silently resetting the machine.
 - **Panics:** a kernel panic prints its location and a backtrace, and `cargo xtask symbolize` turns that backtrace into function names and source lines.
 - **Debugging:** `cargo xtask gdb` attaches GDB with the kernel's symbols already loaded.
@@ -77,7 +77,7 @@ In `target/aos-log.txt` (COM2, the full log; watch it live with `tail -f target/
 [    68] INFO  kernel: tss: loaded ist1=0xfffffffff678cc90 ist2=0xfffffffff6790c90 ist3=0xfffffffff6794c90
 [    72] INFO  kernel: percpu: cpu0 self=0xfffffffff6797ef8 ok
 [    75] INFO  kernel: idt: loaded 256 vectors, ist: #DF=1 NMI=2 #MC=3
-[    78] INFO  kernel: syscall: enabled
+[    78] INFO  kernel: syscall: enabled, umip on
 [    80] INFO  kernel: mem: map 0x0000001000..0x000007e000      500 KiB bootloader-reclaimable
 ...
 [   140] INFO  kernel: mem: map ram=523764 KiB hhdm=0xffff97f8c0000000

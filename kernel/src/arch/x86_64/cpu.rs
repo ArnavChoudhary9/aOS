@@ -1,7 +1,7 @@
 //! Basic CPU control and identification.
 
 use core::arch::asm;
-use core::arch::x86_64::__cpuid;
+use core::arch::x86_64::{__cpuid, __cpuid_count};
 
 /// Disable interrupts and halt this CPU forever.
 pub fn halt_forever() -> ! {
@@ -60,6 +60,12 @@ pub fn interrupts_enabled() -> bool {
     // SAFETY: reading RFLAGS through the stack changes nothing.
     unsafe { asm!("pushfq", "pop {}", out(reg) rflags, options(nomem, preserves_flags)) };
     rflags & RFLAGS_IF != 0
+}
+
+/// Whether the CPU has User-Mode Instruction Prevention (cpuid leaf 7,
+/// ECX bit 2).
+pub fn has_umip() -> bool {
+    __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ecx & (1 << 2) != 0
 }
 
 /// CR2: the address that caused the last page fault.
