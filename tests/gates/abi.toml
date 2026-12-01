@@ -1,0 +1,14 @@
+# Phase 2.1: rootsrv makes system calls through libaos's wrappers: yield
+# works, a number that doesn't exist is refused with BadArg, and the result is
+# printed one debug_putc at a time.
+name = "abi"
+timeout = "30s"
+
+[[expect]]
+re = 'INFO  kernel: user: rootsrv: abi ok kabi=1\.0$'
+
+[[expect]]
+re = 'INFO  kernel: gate: boot finished$'
+
+[[reject]]
+re = 'FAILED|user fault|PANIC|EXCEPTION'

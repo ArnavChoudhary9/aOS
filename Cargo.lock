@@ -22,6 +22,9 @@ version = "0.1.0"
 [[package]]
 name = "aos-kcore"
 version = "0.1.0"
+dependencies = [
+ "aos-abi",
+]
 
 [[package]]
 name = "aos-loader"
@@ -66,6 +69,13 @@ dependencies = [
  "limine",
  "linked_list_allocator",
  "spin",
+]
+
+[[package]]
+name = "libaos"
+version = "0.1.0"
+dependencies = [
+ "aos-abi",
 ]
 
 [[package]]
@@ -141,6 +151,7 @@ name = "rootsrv"
 version = "0.1.0"
 dependencies = [
  "aos-abi",
+ "libaos",
 ]
 
 [[package]]
@@ -202,6 +213,9 @@ dependencies = [
 [[package]]
 name = "test-user"
 version = "0.1.0"
+dependencies = [
+ "aos-abi",
+]
 
 [[package]]
 name = "toml"

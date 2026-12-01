@@ -159,7 +159,7 @@ extern "C" fn handle(frame: &mut SyscallFrame) {
     // SAFETY: we are on the thread's kernel stack with kernel GS, holding no
     // locks. A system call can be preempted like any other code.
     unsafe { cpu::enable_interrupts() };
-    frame.rax = crate::syscall::dispatch(frame.rax, frame.rdi, frame.rsi);
+    frame.rax = crate::syscall::dispatch(frame.rax, frame.rdi, frame.rsi) as u64;
     // `sysretq` to a non-canonical address faults in ring 0, on the user's
     // stack. Nothing the kernel does changes RIP today, and no user mapping
     // reaches that far, so this is a second line of defence.
@@ -169,14 +169,11 @@ extern "C" fn handle(frame: &mut SyscallFrame) {
     // The way out must not be interrupted: it runs with the user's RSP and,
     // after `swapgs`, GS.
     cpu::disable_interrupts();
-    // Give back nothing the kernel computed except RAX. These are the
-    // caller-saved registers; the rest return as they came.
-    frame.rdi = 0;
-    frame.rsi = 0;
-    frame.rdx = 0;
-    frame.r8 = 0;
-    frame.r9 = 0;
-    frame.r10 = 0;
+    // The stub now reloads every register from `frame`, which holds the
+    // user's own values, so nothing the kernel computed can leak: only what
+    // was written to `frame` above, which is RAX. (RCX and R11 get RIP and
+    // RFLAGS.) This is the convention in `aos-abi`: a register that carries
+    // no result is preserved.
 }
 
 /// Leave the kernel for the first time in this thread: run user code at `rip`

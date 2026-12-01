@@ -15,8 +15,9 @@ use core::hint::black_box;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use aos_abi::KABI_VERSION;
 use aos_abi::bootinfo::{self, BootInfo};
+use aos_abi::{Error, KABI_VERSION, Syscall};
+use libaos::sys::{debug_putc, debug_puts, debug_shutdown, thread_exit, yield_now};
 
 /// Pointers in constants only work if the loader applied the relocations.
 static WORDS: [&str; 3] = ["relocations", "data", "bss"];
@@ -41,13 +42,29 @@ impl Write for Line {
     }
 }
 
+impl Line {
+    /// The formatted text with its newline.
+    fn new(text: core::fmt::Arguments) -> Line {
+        let mut line = Line {
+            bytes: [0; 96],
+            len: 0,
+        };
+        // Writing to a `Line` can't fail; long text is cut.
+        let _ = line.write_fmt(text);
+        line.bytes[line.len] = b'\n';
+        line.len += 1;
+        line
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+
 macro_rules! say {
     ($($arg:tt)*) => {{
-        let mut line = Line { bytes: [0; 96], len: 0 };
-        // Writing to a `Line` can't fail; long text is cut.
-        let _ = write!(line, $($arg)*);
-        line.bytes[line.len] = b'\n';
-        sys::puts(&line.bytes[..=line.len]);
+        // If printing fails there is no way to say so.
+        let _ = debug_puts(Line::new(format_args!($($arg)*)).as_bytes());
     }};
 }
 
@@ -62,8 +79,9 @@ macro_rules! check {
 
 /// Report failure to the test harness and stop.
 fn fail() -> ! {
-    sys::debug_shutdown(1);
-    sys::thread_exit()
+    // Nothing to do if it fails: the thread ends either way.
+    let _ = debug_shutdown(1);
+    thread_exit()
 }
 
 fn check_image() {
@@ -108,6 +126,26 @@ fn check_bootinfo(info: &BootInfo) {
     );
 }
 
+/// The system calls behave as kabi says. The result is printed a byte at a
+/// time, so that `debug_putc` has to work for anyone to see it.
+fn check_abi(info: &BootInfo) {
+    check!(yield_now() == Ok(()), "yield");
+    // The first number past the table, and the last one there is.
+    for number in [Syscall::ALL.len() as u64, u64::MAX] {
+        check!(
+            sys::unknown_syscall(number) == Some(Err(Error::BadArg)),
+            "an unknown system call"
+        );
+    }
+    let line = Line::new(format_args!(
+        "rootsrv: abi ok kabi={}.{}",
+        info.kabi_major, info.kabi_minor
+    ));
+    for &byte in line.as_bytes() {
+        check!(debug_putc(byte) == Ok(()), "debug_putc");
+    }
+}
+
 /// The program proper. [`sys`] holds the entry point that calls it.
 fn main(info: &BootInfo) -> ! {
     // A local is in the top page of the stack.
@@ -120,6 +158,7 @@ fn main(info: &BootInfo) -> ! {
 
     check_image();
     check_bootinfo(info);
+    check_abi(info);
     say!(
         "rootsrv: bootinfo ok magic={:#x} kabi={}.{}",
         info.magic,
@@ -151,12 +190,12 @@ fn main(info: &BootInfo) -> ! {
         fail();
     }
 
-    sys::debug_shutdown(0);
-    sys::thread_exit()
+    check!(debug_shutdown(0) == Ok(()), "debug_shutdown");
+    thread_exit()
 }
 
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! {
-    sys::puts(b"rootsrv: panicked\n");
+    let _ = debug_puts(b"rootsrv: panicked\n");
     fail()
 }

@@ -281,16 +281,19 @@ fn bad_pointers() {
     ];
     for (address, len) in cases {
         check(
-            sys::puts_raw(address, len) == sys::EFAULT,
+            sys::puts_raw(address, len) == sys::FAULT,
             "a bad pointer was accepted",
         );
     }
-    check(sys::puts_raw(mark() as u64, 257) == sys::EINVAL, "too long");
     check(
-        sys::puts_raw(mark() as u64, u64::MAX) == sys::EINVAL,
+        sys::puts_raw(mark() as u64, 257) == sys::BAD_ARG,
+        "too long",
+    );
+    check(
+        sys::puts_raw(mark() as u64, u64::MAX) == sys::BAD_ARG,
         "huge",
     );
-    check(sys::unknown() == sys::ENOSYS, "an unknown system call");
+    check(sys::unknown() == sys::BAD_ARG, "an unknown system call");
     say("badptr: all refused");
 }
 

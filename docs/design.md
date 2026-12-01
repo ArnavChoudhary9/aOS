@@ -523,6 +523,12 @@ Recorded by the phase that made them.
 | 1.7 | The ELF parser also refuses: segments sharing a page, relocations that are misaligned or in code, and any relocation but `R_X86_64_RELATIVE` | Program files become untrusted input from M8 |
 | 1.7 | Userspace is always built optimized; the boot image's copies have debug information stripped and keep `.symtab` | Small images; crash reports need symbols |
 | 1.7 | Debug system call 4 (shutdown) is rootsrv's alone; it ends test boots, and rootsrv dying first fails them | Every gate that finishes boot now proves rootsrv works |
+| 2.1 | The temporary `debug_puts` and debug shutdown calls are numbers 0x1000 and 0x1001, **outside kabi** | Their old numbers are now `call` and `send`; the stable table stays as listed, and `debug_puts` keeps user-pointer checking tested |
+| 2.1 | A register that carries no result is **preserved** across a system call (was: RDI, RSI, RDX and R8–R10 zeroed) | Receiving needs them for results. Nothing leaks: every register is reloaded from the user's saved values |
+| 2.1 | `Label` and `MsgInfo` fields are listed from the lowest bit up; unknown flags and set reserved bits are refused | So reserved bits can be given a meaning later |
+| 2.1 | `Error` includes `AlreadyMapped` and `Interrupted`; an unimplemented or unknown call returns `BadArg` | Named by 2.5 and 2.6; replaces the Unix-style numbers |
+| 2.1 | `libaos` has raw functions for all 25 calls but safe wrappers only for implemented ones; each later phase adds its own | A wrapper for a missing call would guess its arguments and be untestable |
+| 2.1 | `debug_putc` works in every build, not only debug builds | Userspace has no other output until logsrv (3.6) |
 
 ### Host prerequisites
 

@@ -15,7 +15,7 @@ A single `aos-abi` crate defines everything the kernel and userspace must agree 
 
 ## Technical notes
 
-- **Register convention (proposed; finalize here and document in the crate root):** `rax` = syscall number in, `Error` out; `rdi` = capability slot in, badge out on receive; `rsi` = **label** (`iface:u16 | method:u16 | req_id:u32`); `rdx` = **info** (`len:u16` payload bytes total, `ncaps:u8`, `flags:u8`, rest reserved); `r10, r8, r9, r12, r13, r14` = MR0–MR5 (the first 48 payload bytes, the fast path); `r15` = reply slot for `recv`/`reply_recv`. `rcx`/`r11` are clobbered by `syscall`. Every other register is preserved.
+- **Register convention (final since 2.1; the crate root defines it):** `rax` = syscall number in, `Error` out; `rdi` = capability slot in, badge out on receive; `rsi` = **label** (`iface:u16 | method:u16 | req_id:u32`); `rdx` = **info** (`len:u16` payload bytes total, `ncaps:u8`, `flags:u8`, rest reserved); `r10, r8, r9, r12, r13, r14` = MR0–MR5 (the first 48 payload bytes, the fast path); `r15` = reply slot for `recv`/`reply_recv`. `rcx`/`r11` are clobbered by `syscall`. Every other register is preserved.
 - **IpcBuffer (one 4 KiB page per thread):** `{ deadline_ns: u64, send_caps: [u32; 4], recv_cap_slots: [u32; 4], recv_caps_got: u8, _pad, payload: [u8; 512] }`. Payload bytes 0–47 travel in registers; bytes 48–511 are copied from `payload[48..len]`.
 - Flags bits: `NONBLOCK` (send/recv/wait fail with `WouldBlock` instead of blocking), `HAS_DEADLINE`.
 - All types are `#[repr(C)]` or `#[repr(transparent)]` with explicit sizes. No `usize` in any ABI struct.

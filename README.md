@@ -10,7 +10,7 @@ The near-term goal is a QEMU virtual machine that boots to a shell, runs C progr
 
 ## Current status
 
-**Latest phase: [1.7 — ELF loading, ASLR and bootinfo](docs/roadmap/phase-1.7-elf-aslr-bootinfo.md)** · Milestones M0 (It boots) and M1 (Threads and ring 3) are complete
+**Latest phase: [2.1 — ABI crate and system call wrappers](docs/roadmap/phase-2.1-abi.md)** · Milestones M0 (It boots) and M1 (Threads and ring 3) are complete; M2 (IPC and capabilities) has started
 
 - **Boot:** the kernel boots under Limine at a random address on each boot (KASLR), sets itself up, starts the first userspace program, `rootsrv`, and idles.
 - **The first program:** `rootsrv` is loaded from an ELF file at a random address (ASLR), with its code, data and stack in separate random places. It gets a read-only description of the machine, checks it, and exits.
@@ -22,6 +22,7 @@ The near-term goal is a QEMU virtual machine that boots to a shell, runs C progr
 - **Interrupts and time:** the kernel finds the interrupt controllers through ACPI and sets them up, then takes a timer interrupt every 10 ms. It measures the CPU clock at boot, so log timestamps are real milliseconds.
 - **Threads:** the kernel can run several threads, switching between them by priority and every 50 ms. Each has its own stack and floating-point registers. In a normal boot only the idle thread exists; `cargo xtask gate sched` shows two threads taking turns.
 - **User mode:** programs run in ring 3, each in its own address space, and talk to the kernel through system calls. They can't read or write kernel memory or use hardware; one that tries is killed and the rest carry on. On CPUs with UMIP they also can't ask where the kernel's tables are, which would give away its randomized address.
+- **System call interface:** the numbers, registers, error codes and message layouts are fixed as kernel interface (kabi) 1.0, with userspace wrappers in `libaos`. So far `debug_putc`, `yield` and `thread_exit` work; the other 22 calls, IPC among them, are refused until later M2 phases build them.
 - **CPU exceptions:** a fault such as a page fault or double fault prints a decoded register dump and a backtrace, instead of silently resetting the machine.
 - **Panics:** a kernel panic prints its location and a backtrace, and `cargo xtask symbolize` turns that backtrace into function names and source lines.
 - **Debugging:** `cargo xtask gdb` attaches GDB with the kernel's symbols already loaded.
@@ -55,7 +56,7 @@ cargo xtask run
 
 The first run takes longer. It installs the pinned Rust toolchain (from `rust-toolchain.toml`) and downloads the Limine bootloader into `target/limine/`, checking its SHA-256.
 
-### What you should see (phase 1.7)
+### What you should see (phase 2.1)
 
 In your terminal (COM1, the console):
 
@@ -83,7 +84,7 @@ In `target/aos-log.txt` (COM2, the full log; watch it live with `tail -f target/
 ...
 [    92] INFO  kernel: mem: map ram=523764 KiB hhdm=0xffff8b0800000000
 [    93] INFO  kernel: mem: pool at 0x100000..0x2097000, 8087 frames, 1 used by its bitmap
-[    95] INFO  kernel: mem: usable=517592 KiB pool=32348 KiB free_ram=485244 KiB
+[    95] INFO  kernel: mem: usable=517580 KiB pool=32348 KiB free_ram=485232 KiB
 [    97] INFO  kernel: mem: selftest ok (8086 frames free)
 [    99] INFO  kernel: paging: kernel mapped text=RX rodata=R data=RW+NX
 [   101] INFO  kernel: paging: direct map of RAM: 253 large + 1405 small pages, NX
@@ -92,7 +93,7 @@ In `target/aos-log.txt` (COM2, the full log; watch it live with `tail -f target/
 [   106] INFO  kernel: paging: selftest ok
 [   107] INFO  kernel: stack: boot stack 0xffffc00000010000..0xffffc00000020000, guard page below
 [   110] INFO  kernel: stack: early boot used 19 KiB of the bootloader's 256 KiB
-[   111] INFO  kernel: mem: reclaimed 5008 KiB from the bootloader, free_ram=490252 KiB
+[   111] INFO  kernel: mem: reclaimed 5016 KiB from the bootloader, free_ram=490248 KiB
 [   114] INFO  kernel: heap: 4096 KiB ready
 [   115] INFO  kernel: kobj: slabs thread=1024 aspace=512 endpoint=4096 notification=4096 captable=512 reply=4096 irqhandler=64 ioportrange=128 quota=512 size=448 KiB pool_used=18%
 [   121] INFO  kernel: kobj: selftest ok (4096 endpoints filled twice, quota enforced)
@@ -105,8 +106,9 @@ In `target/aos-log.txt` (COM2, the full log; watch it live with `tail -f target/
 [   202] INFO  kernel: entropy: rdrand
 [   203] INFO  kernel: boot: starting rootsrv.elf (24 KiB, aslr=on)
 [   209] INFO  kernel: user: rootsrv: base=0x2f227a600000 stack=0x20fad9c11000
+[   211] INFO  kernel: user: rootsrv: abi ok kabi=1.0
 [   212] INFO  kernel: user: rootsrv: bootinfo ok magic=0x31746f6f62534f61 kabi=1.0
-[   213] INFO  kernel: user: rootsrv: 505 MiB usable, 1 modules, tsc 3795 MHz, aslr=on
+[   214] INFO  kernel: user: rootsrv: 505 MiB usable, 1 modules, tsc 3795 MHz, aslr=on
 ```
 
 The number in brackets is milliseconds since the kernel started. Expect your own addresses and clock speed to differ. To see a panic with a symbolized backtrace, run `cargo xtask gate panic`. To see a CPU exception dump, run `cargo xtask gate m0` (page fault), `m0-df` (double fault), `m0-overflow` (stack overflow), `wp` (writing to kernel code) or `nx` (executing data). For `m0`:
@@ -135,6 +137,7 @@ Expected output:
 ```text
 ...
 summary:
+  PASS abi (2.2s)
   PASS aslr (2.1s)
   PASS aslr-off (1.3s)
   PASS console (0.7s)
@@ -200,7 +203,8 @@ kernel/        the microkernel (Rust, no_std, x86_64-unknown-none, PIE)
 apps/          userspace programs; so far only the kernel's test program
 services/      system services; so far rootsrv, the first program
 libs/          shared crates: kernel logic, the ELF loader and layouts (all tested on the host),
-               what kernel and userspace share, and the userspace linker script
+               the kernel interface (aos-abi), and the userspace runtime (libaos)
+               with its linker script
 xtask/         build and test tooling: cargo xtask build | image | run | gate | check | symbolize | gdb
 boot/          limine.conf (later: services.toml)
 tests/gates/   automated phase checks, one TOML spec per gate
