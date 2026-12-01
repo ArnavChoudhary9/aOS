@@ -18,6 +18,7 @@ mod arch;
 extern crate alloc;
 
 mod boot;
+mod caps;
 mod loader;
 mod mem;
 mod obj;

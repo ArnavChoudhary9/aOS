@@ -7,21 +7,33 @@
 //! simply stops resolving.
 //!
 //! One lock covers all the slabs and quotas, so there is no lock order to get
-//! wrong between "charge the quota" and "take a slot".
+//! wrong between "charge the quota" and "take a slot". It is also the
+//! capability lock: see [`captable`].
+//!
+//! # When an object dies
+//!
+//! An object that capabilities refer to lives until the last one that counts
+//! is deleted (`aos-caps` has the rules). Objects the kernel keeps for
+//! itself have none, and are destroyed directly with [`destroy`].
 
 mod aspace;
+mod captable;
 mod selftest;
 mod thread;
 mod types;
 
+use aos_caps::Object;
 use aos_kcore::FRAME_SIZE;
-use aos_kcore::quota::{self, CreateError, ObjType, Owned, Quota, QuotaRef, RemoveError};
+use aos_kcore::quota::{
+    self, Charge, CreateError, Header, ObjType, Owned, Quota, QuotaRef, RemoveError,
+};
 use aos_kcore::slab::{ObjRef, Slab, Slot};
 
 pub use aspace::AddrSpace;
+pub use captable::{CapTable, new_cap_table, take_doomed_thread};
 pub use selftest::selftest;
 pub use thread::{BlockReason, Thread, ThreadState, UserStart};
-pub use types::{CapTable, Endpoint, IoPortRange, IrqHandler, Notification, Reply};
+pub use types::{Endpoint, IoPortRange, IrqHandler, Notification, Reply};
 
 use crate::arch::x86_64::poolmem;
 use crate::mem::phys;
@@ -58,6 +70,10 @@ macro_rules! slabs {
             quotas: Slab<'static, Quota>,
             $($field: Slab<'static, Owned<$ty>>,)*
             kernel_quota: QuotaRef,
+            /// The age the next capability table gets.
+            next_table_age: u64,
+            /// A list through [`Thread::next_doomed`].
+            doomed_threads: Option<ObjRef>,
         }
 
         $(impl KernelObject for $ty {
@@ -80,12 +96,37 @@ macro_rules! slabs {
                     $($field: new_slab($capacity)?,)*
                     quotas,
                     kernel_quota,
+                    next_table_age: 0,
+                    doomed_threads: None,
                 })
             }
 
             /// (name, capacity) of each object slab.
             fn capacities(&self) -> [(&'static str, u32); ObjType::COUNT] {
                 [$((ObjType::$ty.name(), self.$field.capacity()),)*]
+            }
+
+            /// The header of the object a capability names.
+            fn header_mut(&mut self, object: Object) -> Option<&mut Header> {
+                match object.ty {
+                    $(ObjType::$ty => {
+                        self.$field.get_mut(object.id).map(|o| &mut o.header)
+                    })*
+                }
+            }
+
+            /// Destroy and drop the object a capability named. `false` if it
+            /// doesn't exist.
+            fn remove(&mut self, object: Object) -> bool {
+                match object.ty {
+                    $(ObjType::$ty => quota::destroy(
+                        &mut self.quotas,
+                        &mut self.$field,
+                        object.ty,
+                        object.id,
+                    )
+                    .is_some(),)*
+                }
             }
         }
     };
@@ -160,15 +201,48 @@ pub fn destroy_quota(r: QuotaRef) -> Result<(), RemoveError> {
     with_objects(|o| quota::remove_quota(&mut o.quotas, r))
 }
 
+impl Objects {
+    fn create_charged<T: KernelObject>(
+        &mut self,
+        owner: QuotaRef,
+        charge: Charge,
+        object: T,
+    ) -> Result<ObjRef, CreateError> {
+        let (quotas, slab) = T::slabs(self);
+        quota::create_charged(quotas, slab, T::TYPE, owner, charge, object)
+    }
+}
+
 /// Create an object, charged to `owner`.
 pub fn create<T: KernelObject>(owner: QuotaRef, object: T) -> Result<ObjRef, CreateError> {
-    with_objects(|o| {
-        let (quotas, slab) = T::slabs(o);
-        quota::create(quotas, slab, T::TYPE, owner, object)
-    })
+    create_charged(owner, Charge::default(), object)
+}
+
+/// [`create`] for an object that takes memory beyond its slot.
+pub fn create_charged<T: KernelObject>(
+    owner: QuotaRef,
+    charge: Charge,
+    object: T,
+) -> Result<ObjRef, CreateError> {
+    with_objects(|o| o.create_charged(owner, charge, object))
+}
+
+/// Run `f` on the capability tables, with the capability lock held. `f` must
+/// not call back into this module. Afterwards, the caller has the scheduler
+/// end any thread that lost its last capability.
+pub fn with_caps<R>(f: impl FnOnce(&mut Objects) -> R) -> R {
+    with_objects(f)
+}
+
+/// How many capabilities count for the object `r` names. 0 if `r` is stale.
+pub fn cap_count<T: KernelObject>(r: ObjRef) -> u32 {
+    with_objects(|o| T::slabs(o).1.get(r).map_or(0, |owned| owned.header.caps()))
 }
 
 /// Destroy an object and refund its owner. `None` if `r` is stale.
+///
+/// # Panics
+/// If capabilities still count for it: deleting them is how it dies.
 pub fn destroy<T: KernelObject>(r: ObjRef) -> Option<T> {
     with_objects(|o| {
         let (quotas, slab) = T::slabs(o);

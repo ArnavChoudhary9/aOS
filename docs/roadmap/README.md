@@ -126,8 +126,8 @@ What docs/phases/X.Y.md must cover beyond the standard sections.
 | 1.6 | [Ring 3 and syscall entry](phase-1.6-ring3-syscall.md) | done |
 | 1.7 | [ELF loading, ASLR, bootinfo](phase-1.7-elf-aslr-bootinfo.md) | done |
 | **M2** | **IPC and capabilities** | |
-| 2.1 | [ABI crate and syscall wrappers](phase-2.1-abi.md) | in review |
-| 2.2 | [CapTables](phase-2.2-captables.md) | todo |
+| 2.1 | [ABI crate and syscall wrappers](phase-2.1-abi.md) | done |
+| 2.2 | [CapTables](phase-2.2-captables.md) | in review |
 | 2.3 | [Endpoints and sync IPC](phase-2.3-endpoints-ipc.md) | todo |
 | 2.4 | [Notifications and deadlines](phase-2.4-notifications.md) | todo |
 | 2.5 | [Frames, map, unmap](phase-2.5-frames-map.md) | todo |

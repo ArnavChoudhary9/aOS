@@ -4,6 +4,7 @@ members = [
     "apps/test-user",
     "kernel",
     "libs/aos-abi",
+    "libs/aos-caps",
     "libs/aos-elf",
     "libs/aos-kcore",
     "libs/aos-loader",

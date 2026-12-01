@@ -5,16 +5,20 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use aos_abi::KABI_VERSION;
 use aos_abi::bootinfo::{self, BootInfo, Framebuffer, MemoryRegion, Module};
+use aos_abi::{KABI_VERSION, ObjType, Rights, rootsrv_slots};
+use aos_caps::{Cap, Object, SlotId};
 use aos_kcore::FRAME_SIZE;
+use aos_kcore::quota::Quota;
+use aos_kcore::slab::ObjRef;
 
 use crate::arch::x86_64::boot::{self, BootInfo as BootloaderInfo};
 use crate::arch::x86_64::physmem::MemoryMap;
 use crate::arch::x86_64::qemu::{self, QemuExit};
 use crate::arch::x86_64::uspace::Access;
 use crate::loader;
-use crate::obj::{self, AddrSpace, UserStart};
+use crate::mem::phys;
+use crate::obj::{self, AddrSpace, Thread, UserStart};
 use crate::random::KernelRng;
 use crate::sync::InterruptsOff;
 use crate::{sched, time};
@@ -125,14 +129,60 @@ pub fn start(info: &BootloaderInfo, map: &MemoryMap) {
         rsp,
         args: [layout.startup_page, 0],
     };
-    {
-        // rootsrv outranks this thread: don't let it run before it is known.
-        let _interrupts = InterruptsOff::new();
-        let thread =
-            sched::spawn_user("rootsrv", PRIORITY, object, at).expect("boot: cannot start rootsrv");
-        THREAD.store(thread.to_bits(), Ordering::SeqCst);
+    // rootsrv outranks this thread: don't let it run before it is ready.
+    let _interrupts = InterruptsOff::new();
+    let thread =
+        sched::spawn_user("rootsrv", PRIORITY, object, at).expect("boot: cannot start rootsrv");
+    THREAD.store(thread.to_bits(), Ordering::SeqCst);
+    give_capabilities(thread, object);
+}
+
+/// Create rootsrv's capability table, laid out as [`rootsrv_slots`] says, and
+/// give it to `thread`.
+///
+/// The table is charged to the kernel, and so are the objects it starts with.
+/// What rootsrv creates is charged to a quota of its own. No capability ever
+/// counts for the table, so it lasts as long as the system.
+fn give_capabilities(thread: ObjRef, space: ObjRef) {
+    let quota = obj::create_quota(quota()).expect("boot: no quota slot");
+    let table = obj::new_cap_table(obj::kernel_quota(), quota, rootsrv_slots::SIZE as usize)
+        .expect("boot: no capability table for rootsrv");
+    for (slot, ty, id) in [
+        (rootsrv_slots::CAPTABLE, ObjType::CapTable, table),
+        (rootsrv_slots::ADDRSPACE, ObjType::AddrSpace, space),
+        (rootsrv_slots::THREAD, ObjType::Thread, thread),
+    ] {
+        let at = SlotId {
+            table: table.index() as u16,
+            index: slot as u16,
+        };
+        let cap = Cap {
+            object: Object { ty, id },
+            rights: Rights::ALL,
+            badge: 0,
+        };
+        obj::with_caps(|c| aos_caps::insert(c, at, cap))
+            .unwrap_or_else(|e| panic!("boot: rootsrv slot {slot}: {e:?}"));
     }
-    assert!(obj::destroy::<AddrSpace>(object).is_some());
+    obj::with(thread, |t: &mut Thread| t.captable = Some(table)).expect("boot: rootsrv is gone");
+}
+
+/// What rootsrv may create. Generous, and well inside what the kernel pool
+/// can hold; manifests set each process's own from phase 3.
+fn quota() -> Quota {
+    let mut limits = [0; ObjType::COUNT];
+    for (ty, limit) in [
+        (ObjType::Thread, 256),
+        (ObjType::AddrSpace, 128),
+        (ObjType::Endpoint, 1024),
+        (ObjType::Notification, 1024),
+        (ObjType::CapTable, 128),
+    ] {
+        limits[ty as usize] = limit;
+    }
+    // Half of what is free, for stacks and capability slots.
+    let pages = (phys::free_frame_count() / 2) as u32;
+    Quota::new(limits, 1024).with_pages(pages)
 }
 
 /// In a test boot, wait for rootsrv to end it.

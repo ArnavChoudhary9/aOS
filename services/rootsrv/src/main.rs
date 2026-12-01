@@ -64,7 +64,7 @@ impl Line {
 macro_rules! say {
     ($($arg:tt)*) => {{
         // If printing fails there is no way to say so.
-        let _ = debug_puts(Line::new(format_args!($($arg)*)).as_bytes());
+        let _ = libaos::sys::debug_puts(Line::new(format_args!($($arg)*)).as_bytes());
     }};
 }
 
@@ -76,6 +76,9 @@ macro_rules! check {
         }
     };
 }
+
+// After the macros it uses.
+mod caps_test;
 
 /// Report failure to the test harness and stop.
 fn fail() -> ! {
@@ -179,11 +182,15 @@ fn main(info: &BootInfo) -> ! {
         if info.aslr == 1 { "on" } else { "off" }
     );
 
-    if info
-        .cmdline()
-        .split_whitespace()
-        .any(|w| w == "rootsrv=scribble")
-    {
+    let asked = |test| info.cmdline().split_whitespace().any(|w| w == test);
+    if asked("rootsrv=caps") {
+        caps_test::run();
+    }
+    if asked("rootsrv=delete-self") {
+        caps_test::delete_self();
+        fail();
+    }
+    if asked("rootsrv=scribble") {
         say!("rootsrv: writing to the bootinfo");
         sys::scribble(info);
         say!("rootsrv: FAILED: the bootinfo is writable");

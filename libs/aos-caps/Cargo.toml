@@ -1,0 +1,10 @@
+[package]
+name = "aos-caps"
+description = "Capability tables and the derivation tree, free of hardware access, so it can be tested on the host"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aos-abi = { path = "../aos-abi" }
+# Only for `ObjRef`, the name of a kernel object.
+aos-kcore = { path = "../aos-kcore" }

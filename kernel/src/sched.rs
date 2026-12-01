@@ -16,6 +16,12 @@
 //!   that is what keeps the decision true until it is carried out. (SMP will
 //!   need more.)
 //!
+//! # A thread's end
+//!
+//! A thread ends by [`exit`]ing, or when the last capability to it is deleted
+//! ([`reap_doomed`]). One that exits while capabilities remain stays as an
+//! [`Exited`](ThreadState::Exited) object until they are gone.
+//!
 //! # When preemption happens
 //!
 //! A timer tick or a wake-up only records that a switch is due. It happens on
@@ -26,13 +32,13 @@ use alloc::sync::Arc;
 use core::fmt;
 use core::sync::atomic::Ordering;
 
-use aos_kcore::quota::CreateError;
+use aos_kcore::quota::{Charge, CreateError, QuotaRef};
 use aos_kcore::runqueue::RunQueue;
 use aos_kcore::slab::ObjRef;
 
 use crate::arch::x86_64::uspace::UserSpace;
 use crate::arch::x86_64::{cpu, percpu::percpu, switch, syscall};
-use crate::obj::{self, AddrSpace, BlockReason, Thread, ThreadState, UserStart};
+use crate::obj::{self, AddrSpace, BlockReason, CapTable, Thread, ThreadState, UserStart};
 use crate::sync::{InterruptsOff, SpinLock};
 
 /// A turn is five 10 ms ticks.
@@ -134,7 +140,11 @@ impl Scheduler {
             // with interrupts off, nothing can reuse the slot before the
             // switch, and the stack stays with the slot.
             Why::Exit => {
-                obj::destroy::<Thread>(current).expect("sched: exiting twice");
+                if obj::cap_count::<Thread>(current) > 0 {
+                    thread(current, |t| t.state = ThreadState::Exited);
+                } else {
+                    obj::destroy::<Thread>(current).expect("sched: exiting twice");
+                }
                 self.threads -= 1;
             }
         }
@@ -238,7 +248,7 @@ fn start(
     let new = {
         // Until it is queued, nobody else may see the new thread.
         let _interrupts = InterruptsOff::new();
-        let new = obj::create(obj::kernel_quota(), thread)?;
+        let new = create_with_stack(obj::kernel_quota(), thread)?;
         switch::prepare(new.index() as usize, entry, arg, space);
         let mut scheduler = SCHEDULER.lock();
         scheduler.make_ready(new, false);
@@ -251,6 +261,85 @@ fn start(
     };
     preempt_if_interruptible();
     Ok(new)
+}
+
+/// Create the thread object and make sure its slot has a stack, both charged
+/// to `owner`. Interrupts must be off, so nobody sees it half made.
+fn create_with_stack(owner: QuotaRef, thread: Thread) -> Result<ObjRef, CreateError> {
+    // The stack is charged to whoever has a thread in the slot, though it
+    // stays with the slot afterwards.
+    let charge = Charge {
+        pages: switch::STACK_PAGES as u32,
+        pt_pages: 0,
+    };
+    let new = obj::create_charged(owner, charge, thread)?;
+    if !switch::reserve_stack(new.index() as usize) {
+        obj::destroy::<Thread>(new).expect("sched: created just now");
+        return Err(CreateError::OutOfMemory);
+    }
+    Ok(new)
+}
+
+/// A thread that isn't started, charged to `owner`: what `obj_create` makes.
+pub fn create_inactive(owner: QuotaRef) -> Result<ObjRef, CreateError> {
+    let _interrupts = InterruptsOff::new();
+    create_with_stack(
+        owner,
+        Thread::new("thread", 1, ThreadState::Inactive, TIMESLICE_TICKS),
+    )
+}
+
+/// End every thread that has lost its last capability. If the running one
+/// has, this doesn't return. Call with no lock held, after deleting
+/// capabilities, with interrupts off since before the deletion.
+pub fn reap_doomed() {
+    assert!(!cpu::interrupts_enabled(), "sched: reaping unprotected");
+    let mut ends_here = false;
+    while let Some(doomed) = obj::take_doomed_thread() {
+        if doomed.to_bits() == current_bits() {
+            ends_here = true;
+        } else {
+            kill(doomed);
+        }
+    }
+    if ends_here {
+        kinfo!(
+            "sched: {} deleted the last capability to itself",
+            current_description()
+        );
+        exit();
+    }
+}
+
+/// Destroy a thread that isn't running, wherever it is.
+///
+/// Its kernel stack is abandoned, and nothing on it is dropped. So **a thread
+/// must own nothing there while it can be preempted or blocked**: a reference
+/// or an allocation would leak. Capability calls can't be preempted, and
+/// nothing else holds such a thing across a switch.
+fn kill(target: ObjRef) {
+    {
+        let mut scheduler = SCHEDULER.lock();
+        match thread(target, |t| t.state) {
+            ThreadState::Ready => {
+                assert!(scheduler.ready.remove(target), "sched: ready, not queued");
+                scheduler.threads -= 1;
+            }
+            // Phase 2.3 also has to take it out of what it is blocked on.
+            ThreadState::Blocked(_) => scheduler.threads -= 1,
+            ThreadState::Inactive | ThreadState::Exited => {}
+            ThreadState::Running => unreachable!("sched: killing the running thread"),
+        }
+        obj::destroy::<Thread>(target).expect("sched: killing a missing thread");
+    }
+    switch::discard(target.index() as usize);
+}
+
+/// The running thread's capability table. `None` if it has none, or the one
+/// it had is destroyed.
+pub fn current_captable() -> Option<ObjRef> {
+    let current = SCHEDULER.lock().current.expect("sched: not initialized");
+    thread(current, |t| t.captable).filter(|&t| obj::with(t, |_: &mut CapTable| ()).is_some())
 }
 
 /// The running thread, as `ObjRef::to_bits`.
@@ -326,7 +415,8 @@ pub fn wake(target: ObjRef) -> bool {
     woken
 }
 
-/// How many threads exist, the idle thread included.
+/// How many threads can still run, the idle thread included. Inactive and
+/// exited ones don't count.
 pub fn thread_count() -> usize {
     SCHEDULER.lock().threads
 }

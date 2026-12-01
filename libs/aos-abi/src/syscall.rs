@@ -54,11 +54,23 @@ numbered! {
         Signal = 8 => "signal",
         Wait = 9 => "wait",
         Poll = 10 => "poll",
+        /// Derive a capability: the one in slot (RDI), into the table whose
+        /// capability is in slot (RSI), which needs
+        /// [`Rights::WRITE`](crate::Rights::WRITE), at its slot (RDX), with
+        /// no more rights than (R10).
         CapCopy = 11 => "cap_copy",
+        /// [`Syscall::CapCopy`], also setting a badge (R8) if it isn't 0.
         CapMint = 12 => "cap_mint",
+        /// Delete the capability in slot (RDI).
         CapDelete = 13 => "cap_delete",
+        /// Delete every capability derived from the one in slot (RDI).
         CapRevoke = 14 => "cap_revoke",
+        /// What slot (RDI) holds. Returns the object type (RDI), the rights
+        /// (RSI) and the badge (RDX).
         CapInfo = 15 => "cap_info",
+        /// Create an object of type (RDI) and put its capability, with every
+        /// right, in the caller's slot (RSI). For a capability table, (RDX)
+        /// is its number of slots; otherwise it must be 0.
         ObjCreate = 16 => "obj_create",
         Map = 17 => "map",
         Unmap = 18 => "unmap",

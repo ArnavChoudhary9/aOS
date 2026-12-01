@@ -6,7 +6,7 @@
 
 use core::arch::asm;
 
-use aos_abi::{DebugSyscall, Error};
+use aos_abi::{DebugSyscall, Error, ObjType, Rights};
 
 pub mod raw {
     //! One function per system call, passing every argument register through.
@@ -137,6 +137,95 @@ pub fn thread_exit() -> ! {
     unsafe { raw::thread_exit(&mut Default::default()) };
     // SAFETY: exit doesn't return; fault if it ever does.
     unsafe { asm!("ud2", options(noreturn)) }
+}
+
+/// Registers for a call that takes its arguments in order: RDI, RSI, RDX,
+/// R10 and R8.
+fn arguments(args: [u64; 5]) -> raw::Registers {
+    let [a0, a1, a2, a3, a4] = args;
+    raw::Registers {
+        cap: a0,
+        label: a1,
+        info: a2,
+        mr: [a3, a4, 0, 0, 0, 0],
+        reply_slot: 0,
+    }
+}
+
+/// Derive a capability from the one in `source`, into slot `to` of the table
+/// whose capability is in `table`, with no more rights than `rights`.
+///
+/// `table` needs [`Rights::WRITE`]. A capability to a table may only be put
+/// in that table or an older one.
+pub fn cap_copy(source: u32, table: u32, to: u32, rights: Rights) -> Result<(), Error> {
+    let mut regs = arguments([
+        source.into(),
+        table.into(),
+        to.into(),
+        rights.bits().into(),
+        0,
+    ]);
+    // SAFETY: capabilities aren't memory of ours.
+    Error::result(unsafe { raw::cap_copy(&mut regs) })
+}
+
+/// [`cap_copy`], also setting a badge if `badge` isn't 0.
+pub fn cap_mint(source: u32, table: u32, to: u32, rights: Rights, badge: u64) -> Result<(), Error> {
+    let mut regs = arguments([
+        source.into(),
+        table.into(),
+        to.into(),
+        rights.bits().into(),
+        badge,
+    ]);
+    // SAFETY: as in `cap_copy`.
+    Error::result(unsafe { raw::cap_mint(&mut regs) })
+}
+
+/// Delete the capability in `slot`. If it was the last to its object, the
+/// object is destroyed; a destroyed thread stops, even this one.
+pub fn cap_delete(slot: u32) -> Result<(), Error> {
+    let mut regs = arguments([slot.into(), 0, 0, 0, 0]);
+    // SAFETY: at most it ends this thread, or frees memory no program has
+    // mapped: nothing of ours changes under us. (Mapping memory, and so
+    // unmapping it this way, arrives in phase 2.5.)
+    Error::result(unsafe { raw::cap_delete(&mut regs) })
+}
+
+/// Delete every capability derived from the one in `slot`.
+pub fn cap_revoke(slot: u32) -> Result<(), Error> {
+    let mut regs = arguments([slot.into(), 0, 0, 0, 0]);
+    // SAFETY: as in `cap_delete`.
+    Error::result(unsafe { raw::cap_revoke(&mut regs) })
+}
+
+/// What a slot holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CapInfo {
+    pub ty: ObjType,
+    pub rights: Rights,
+    /// 0 for none.
+    pub badge: u64,
+}
+
+pub fn cap_info(slot: u32) -> Result<CapInfo, Error> {
+    let mut regs = arguments([slot.into(), 0, 0, 0, 0]);
+    // SAFETY: it only reads.
+    Error::result(unsafe { raw::cap_info(&mut regs) })?;
+    // A newer kernel may know types and rights this program doesn't.
+    Ok(CapInfo {
+        ty: ObjType::from_raw(regs.cap).ok_or(Error::WrongType)?,
+        rights: Rights::from_bits_truncate(regs.label as u32),
+        badge: regs.info,
+    })
+}
+
+/// Create an object, with its capability in this table's `slot`. `arg` is the
+/// number of slots for a capability table, and 0 otherwise.
+pub fn obj_create(ty: ObjType, slot: u32, arg: u64) -> Result<(), Error> {
+    let mut regs = arguments([ty as u64, slot.into(), arg, 0, 0]);
+    // SAFETY: a new object touches nothing of ours.
+    Error::result(unsafe { raw::obj_create(&mut regs) })
 }
 
 /// [`debug_putc`] for a buffer of at most [`DebugSyscall::PUTS_MAX`] bytes.

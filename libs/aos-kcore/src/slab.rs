@@ -135,6 +135,15 @@ impl<'a, T> Slab<'a, T> {
         Some(value)
     }
 
+    /// The reference to whatever is in slot `index` now.
+    pub fn ref_at(&self, index: u32) -> Option<ObjRef> {
+        let slot = self.slots.get(index as usize)?;
+        matches!(slot.state, State::Occupied(_)).then_some(ObjRef {
+            index,
+            generation: slot.generation,
+        })
+    }
+
     pub fn get(&self, r: ObjRef) -> Option<&T> {
         match self.slots.get(r.index as usize)? {
             Slot {
@@ -251,6 +260,20 @@ mod tests {
             assert_eq!(slab.in_use(), 0);
             assert!(refs.iter().all(|r| slab.get(*r).is_none()));
         }
+    }
+
+    #[test]
+    fn ref_at_names_only_what_is_there_now() {
+        let mut s = storage(2);
+        let mut slab = Slab::new(&mut s);
+        assert_eq!(slab.ref_at(0), None);
+        let old = slab.alloc(1).unwrap();
+        assert_eq!(slab.ref_at(0), Some(old));
+        slab.free(old);
+        assert_eq!(slab.ref_at(0), None);
+        let new = slab.alloc(2).unwrap();
+        assert_eq!(slab.ref_at(0), Some(new));
+        assert_eq!(slab.ref_at(2), None);
     }
 
     #[test]

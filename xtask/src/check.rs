@@ -5,10 +5,18 @@ use std::process::Command;
 use crate::{Result, cmd, kbuild::TARGET, root, userbuild};
 
 /// Crates built for the host (linted and unit-tested natively).
-const HOST_CRATES: &[&str] = &["aos-abi", "aos-elf", "aos-kcore", "aos-loader", "xtask"];
+const HOST_CRATES: &[&str] = &[
+    "aos-abi",
+    "aos-caps",
+    "aos-elf",
+    "aos-kcore",
+    "aos-loader",
+    "xtask",
+];
 /// Crates built for the bare-metal target (linted for `TARGET`).
 const TARGET_CRATES: &[&str] = &[
     "aos-abi",
+    "aos-caps",
     "aos-elf",
     "aos-kcore",
     "aos-loader",

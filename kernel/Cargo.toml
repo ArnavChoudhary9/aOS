@@ -11,6 +11,7 @@ bench = false
 
 [dependencies]
 aos-abi = { path = "../libs/aos-abi" }
+aos-caps = { path = "../libs/aos-caps" }
 aos-elf = { path = "../libs/aos-elf" }
 aos-kcore = { path = "../libs/aos-kcore" }
 aos-loader = { path = "../libs/aos-loader" }

@@ -27,7 +27,7 @@ use super::{cpu, init, interrupts, poolmem};
 use crate::sync::{self, InterruptsOff, SpinLock};
 
 /// Each thread's kernel stack: 16 KiB, with a guard page below.
-const STACK_PAGES: u64 = 4;
+pub const STACK_PAGES: u64 = 4;
 
 const CR0_MP: u64 = 1 << 1;
 const CR0_EM: u64 = 1 << 2;
@@ -138,14 +138,47 @@ pub fn adopt_current(slot: usize) {
     });
 }
 
+/// Give `slot` a stack, if it has none yet. It keeps it for every later
+/// thread in the slot. `false` if the pool can't supply one.
+pub fn reserve_stack(slot: usize) -> bool {
+    if with_table(|t| t.contexts[slot].stack.is_some()) {
+        return true;
+    }
+    // Mapping a stack takes other locks, so do it outside the table's.
+    let Some(stack) = kspace::try_new_stack(STACK_PAGES) else {
+        return false;
+    };
+    with_table(|t| t.contexts[slot].stack = Some(stack));
+    true
+}
+
+/// Forget what `slot` was going to do, releasing its address space. It will
+/// never run again.
+///
+/// # Panics
+/// If `slot` is the one running.
+pub fn discard(slot: usize) {
+    let space = with_table(|t| {
+        let context = &mut t.contexts[slot];
+        assert!(
+            context.state != State::Current,
+            "discarding the running context"
+        );
+        context.state = State::Empty;
+        context.space.take()
+    });
+    // Dropping the last reference frees memory, which takes other locks.
+    drop(space);
+}
+
 /// Set up `slot` so that the first switch to it calls `entry(arg)` on the
 /// slot's own stack, with interrupts enabled, in the address space `space`.
 /// Whatever the slot held before is discarded and will never run again.
 ///
 /// # Panics
-/// If `slot` is the one running, or the pool can't supply a stack.
+/// If `slot` is the one running, or has no stack: see [`reserve_stack`].
 pub fn prepare(slot: usize, entry: extern "C" fn(u64), arg: u64, space: Option<Arc<UserSpace>>) {
-    // Mapping a stack takes other locks, so do it outside the table's.
+    // The stack leaves the table while it is written to.
     let stack = with_table(|t| {
         assert!(
             t.contexts[slot].state != State::Current,
@@ -154,7 +187,7 @@ pub fn prepare(slot: usize, entry: extern "C" fn(u64), arg: u64, space: Option<A
         t.contexts[slot].state = State::Empty;
         t.contexts[slot].stack.take()
     });
-    let stack = stack.unwrap_or_else(|| kspace::new_stack(STACK_PAGES));
+    let stack = stack.expect("preparing a context with no stack");
     // What `switch_to` pops, lowest address first, ending in its `ret`. One
     // word of padding sits above.
     let frame: [u64; 8] = [

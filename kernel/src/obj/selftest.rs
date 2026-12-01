@@ -4,7 +4,10 @@ use alloc::vec::Vec;
 
 use aos_kcore::quota::{CreateError, ObjType, Quota, RemoveError};
 
-use super::{CapTable, Endpoint, create, create_quota, destroy, destroy_quota, kernel_quota, with};
+use super::{
+    CapTable, Endpoint, create, create_quota, destroy, destroy_quota, kernel_quota, new_cap_table,
+    with,
+};
 
 /// Fill the endpoint slab, empty it and refill it; check that references
 /// from the first round are dead, and that a quota stops its process (and
@@ -50,8 +53,9 @@ pub fn selftest() {
     let mut limits = [0; ObjType::COUNT];
     limits[ObjType::Endpoint as usize] = 2;
     limits[ObjType::CapTable as usize] = 1;
-    let process = create_quota(Quota::new(limits, 0)).expect("selftest: no quota slot");
-    let table = create(process, CapTable { quota: process }).expect("selftest: captable");
+    let quota = Quota::new(limits, 0).with_pages(1);
+    let process = create_quota(quota).expect("selftest: no quota slot");
+    let table = new_cap_table(process, process, 1).expect("selftest: captable");
     let a = create(process, Endpoint).expect("selftest: first endpoint");
     let b = create(process, Endpoint).expect("selftest: second endpoint");
     assert_eq!(

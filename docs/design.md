@@ -529,6 +529,13 @@ Recorded by the phase that made them.
 | 2.1 | `Error` includes `AlreadyMapped` and `Interrupted`; an unimplemented or unknown call returns `BadArg` | Named by 2.5 and 2.6; replaces the Unix-style numbers |
 | 2.1 | `libaos` has raw functions for all 25 calls but safe wrappers only for implemented ones; each later phase adds its own | A wrapper for a missing call would guess its arguments and be untestable |
 | 2.1 | `debug_putc` works in every build, not only debug builds | Userspace has no other output until logsrv (3.6) |
+| 2.2 | **Age rule:** a capability to a CapTable may be stored only in that table or an older one, and a table's capability to itself isn't counted | Tables holding each other would never be freed. Now no cycle can form, so reference counting frees everything. Chosen by the project owner |
+| 2.2 | An object is destroyed when its last counted capability is deleted. Delete moves a capability's children up to its parent | The supervisor forces teardown with revoke, then delete; deleting your own capability takes nothing from others |
+| 2.2 | Deleting the last capability to a thread kills it, in any state. A thread that exits while capabilities remain stays as an `Exited` object | One lifetime rule for every object type |
+| 2.2 | A thread's CapTable is not a counted reference | Counting it would keep a dead process's table alive |
+| 2.2 | The kernel-object lock is also the capability lock, and capability calls run with interrupts off | Derivation links cross tables. Single core; SMP revisits it |
+| 2.2 | Calls without a message take arguments in RDI, RSI, RDX, R10, R8 in order, and return values in RDI, RSI, RDX | 2.1 defined only the message layout |
+| 2.2 | Quotas also count whole pages (CapTable slots, thread stacks). Slots live in pool pages of 64 | No contiguous memory needed; running out is an error, not a panic |
 
 ### Host prerequisites
 
