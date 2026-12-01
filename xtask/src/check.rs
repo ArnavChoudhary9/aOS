@@ -13,6 +13,7 @@ const TARGET_CRATES: &[&str] = &[
     "aos-kcore",
     "aos-loader",
     "kernel",
+    "libaos",
     "rootsrv",
     "test-user",
 ];

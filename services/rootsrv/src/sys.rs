@@ -1,46 +1,21 @@
-//! The parts that need `unsafe`: the entry point, the system calls (still the
-//! temporary ones) and reading what the kernel handed over. This is the seed
-//! of `libaos`.
-
-use core::arch::asm;
+//! The parts that need `unsafe`: the entry point, reading what the kernel
+//! handed over, and deliberately doing wrong for the tests. System calls are
+//! in `libaos`; the entry point joins it in phase 3.2.
 
 use aos_abi::bootinfo::BootInfo;
+use aos_abi::{DebugSyscall, Error, Syscall};
+use libaos::sys::raw;
 
-const THREAD_EXIT: u64 = 2;
-const DEBUG_PUTS: u64 = 3;
-/// Debug only: ends a test boot. Ignored on a normal one.
-const DEBUG_SHUTDOWN: u64 = 4;
-
-fn syscall(number: u64, a0: u64, a1: u64) -> u64 {
-    let result;
-    // SAFETY: the kernel's system call convention: it preserves RBX, RBP and
-    // R12–R15, and the CPU overwrites RCX and R11.
-    unsafe {
-        asm!(
-            "syscall",
-            inlateout("rax") number => result,
-            inlateout("rdi") a0 => _,
-            inlateout("rsi") a1 => _,
-            lateout("rdx") _, lateout("r8") _, lateout("r9") _, lateout("r10") _,
-            lateout("rcx") _, lateout("r11") _,
-            options(nostack),
-        )
-    };
-    result
-}
-
-pub fn puts(text: &[u8]) {
-    syscall(DEBUG_PUTS, text.as_ptr() as u64, text.len() as u64);
-}
-
-pub fn debug_shutdown(status: u64) {
-    syscall(DEBUG_SHUTDOWN, status, 0);
-}
-
-pub fn thread_exit() -> ! {
-    syscall(THREAD_EXIT, 0, 0);
-    // SAFETY: exit doesn't return; fault if it ever does.
-    unsafe { asm!("ud2", options(noreturn)) }
+/// Make a system call that doesn't exist, to see it refused. A number that
+/// does exist isn't made.
+pub fn unknown_syscall(number: u64) -> Option<Result<(), Error>> {
+    if Syscall::from_raw(number).is_some() || DebugSyscall::from_raw(number).is_some() {
+        return None;
+    }
+    // SAFETY: no call has this number, so the kernel does nothing but refuse.
+    Some(Error::result(unsafe {
+        raw::syscall(number, &mut Default::default())
+    }))
 }
 
 /// Where the kernel starts the program, with the address of the boot

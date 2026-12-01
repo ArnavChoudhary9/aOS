@@ -8,46 +8,9 @@
 
 use crate::slab::{ObjRef, Slab};
 
-/// The kinds of kernel object.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ObjType {
-    Thread,
-    AddrSpace,
-    Endpoint,
-    Notification,
-    CapTable,
-    Reply,
-    IrqHandler,
-    IoPortRange,
-}
-
-impl ObjType {
-    pub const COUNT: usize = 8;
-
-    pub const ALL: [ObjType; Self::COUNT] = [
-        ObjType::Thread,
-        ObjType::AddrSpace,
-        ObjType::Endpoint,
-        ObjType::Notification,
-        ObjType::CapTable,
-        ObjType::Reply,
-        ObjType::IrqHandler,
-        ObjType::IoPortRange,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            ObjType::Thread => "thread",
-            ObjType::AddrSpace => "aspace",
-            ObjType::Endpoint => "endpoint",
-            ObjType::Notification => "notification",
-            ObjType::CapTable => "captable",
-            ObjType::Reply => "reply",
-            ObjType::IrqHandler => "irqhandler",
-            ObjType::IoPortRange => "ioportrange",
-        }
-    }
-}
+/// The kinds of kernel object, which quotas are counted by. Defined in
+/// `aos-abi`, because userspace names them too.
+pub use aos_abi::ObjType;
 
 /// How much one process may use, and how much it does.
 #[derive(Debug)]
@@ -219,13 +182,6 @@ mod tests {
         let mut l = [0; ObjType::COUNT];
         l[ty as usize] = n;
         l
-    }
-
-    #[test]
-    fn all_lists_every_type_in_index_order() {
-        for (i, ty) in ObjType::ALL.iter().enumerate() {
-            assert_eq!(*ty as usize, i);
-        }
     }
 
     #[test]

@@ -8,3 +8,8 @@ edition.workspace = true
 name = "test-user"
 test = false
 bench = false
+
+[dependencies]
+# For the numbers only: the program makes its system calls by hand, so that it
+# checks the kernel's register convention independently of `libaos`.
+aos-abi = { path = "../../libs/aos-abi" }

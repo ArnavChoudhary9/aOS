@@ -11,3 +11,4 @@ bench = false
 
 [dependencies]
 aos-abi = { path = "../../libs/aos-abi" }
+libaos = { path = "../../libs/libaos" }
