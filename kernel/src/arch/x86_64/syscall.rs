@@ -44,6 +44,10 @@ const _: () = {
 };
 
 const CR4_PCE: u64 = 1 << 8;
+/// User-Mode Instruction Prevention: `sgdt`, `sidt`, `sldt`, `str` and
+/// `smsw` fault in user mode. The first two would otherwise hand out kernel
+/// addresses, undoing KASLR.
+const CR4_UMIP: u64 = 1 << 11;
 const CR4_FSGSBASE: u64 = 1 << 16;
 
 /// The user's registers, as the entry stub pushes them (lowest address
@@ -72,11 +76,13 @@ pub struct SyscallFrame {
 // An even number of words, so RSP is 16-byte aligned at the call.
 const _: () = assert!(size_of::<SyscallFrame>() == 16 * 8);
 
-/// Enable `syscall` on this CPU and lock down what user mode may do.
+/// Enable `syscall` on this CPU and lock down what user mode may do. Returns
+/// whether UMIP is on: older CPUs don't have it.
 ///
 /// # Safety
 /// Call once per CPU, after its GDT and per-CPU data are set up.
-pub(super) unsafe fn init() {
+pub(super) unsafe fn init() -> bool {
+    let umip = cpu::has_umip();
     // SAFETY: these MSRs exist on every x86_64 CPU. LSTAR points at the
     // entry stub, which expects exactly this STAR and SFMASK. Clearing PCE
     // and FSGSBASE keeps `rdpmc` and `wrgsbase` away from user mode.
@@ -89,8 +95,11 @@ pub(super) unsafe fn init() {
         msr::write(msr::IA32_SFMASK, SFMASK);
         let efer = msr::read(msr::IA32_EFER);
         msr::write(msr::IA32_EFER, efer | EFER_SYSCALL);
-        cpu::write_cr4(cpu::read_cr4() & !(CR4_PCE | CR4_FSGSBASE));
+        let cr4 = cpu::read_cr4() & !(CR4_PCE | CR4_FSGSBASE);
+        // Setting the bit on a CPU without the feature would fault.
+        cpu::write_cr4(if umip { cr4 | CR4_UMIP } else { cr4 });
     }
+    umip
 }
 
 /// Where `syscall` lands. See the explainer for the step-by-step.

@@ -454,7 +454,7 @@ Decisions settled during technical planning on 2026-11-27. Where a row says **ch
 | Borrowed crates | `limine`, `x86_64` (types), `spin`, `linked_list_allocator`, `smoltcp`, `fatfs` (rust-fatfs, pinned git rev), `ed25519-compact`, `sha2`. Virtqueue and virtio are written from scratch, with no `virtio-drivers` fallback | **changed** (FAT32 not hand-written) |
 | ASLR | All Rust binaries are static-PIE; a loader randomizes ELF base, stack, heap, mmap regions and IPC buffer using RDRAND; `aslr=off` boot flag for GDB | added |
 | KASLR | Relocatable (PIE) kernel; Limine randomizes its base each boot | added |
-| Other hardening | NX on data pages; W^X, SMEP/SMAP/UMIP are stretch goals | detail added |
+| Other hardening | NX on data pages; UMIP (from 1.6); W^X, SMEP/SMAP are stretch goals | detail added |
 | C library | **picolibc**, with a Rust `libaos-c` syscall layer and our own `crt0` | **changed** (was relibc, later) |
 | C compiler | **TinyCC**, cross-built on the host and run inside aOS | added |
 | C sandbox | Programs started from the shell get: terminal, read-write on the cwd subtree, read-only `/`; no network and no spawn unless granted | **changed** (was `/` read-only only) |
@@ -517,6 +517,7 @@ Recorded by the phase that made them.
 | 1.6 | A system call that would return to a non-user address kills the thread; no `iretq` fallback | That `iretq` would also fault in ring 0, after `swapgs` |
 | 1.6 | Each thread context holds an `Arc` to its address space; CR3 is loaded from it at switch, and exit leaves the space before releasing it | Page tables can't be freed while in use |
 | 1.6 | `usercopy` has only a range-checked copy **from** user memory; `UserPtr<T>` and copy-to-user wait for a caller | No unused code |
+| 1.6 | **UMIP is on** where the CPU has it (was a stretch goal); without it the kernel boots and warns | `sidt`/`sgdt` gave user mode kernel addresses, so KASLR hid nothing from it |
 
 ### Host prerequisites
 

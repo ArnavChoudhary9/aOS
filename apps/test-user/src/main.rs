@@ -34,6 +34,9 @@ const PORT_OUTPUT: u64 = 10;
 /// Make system calls with every troublesome flag set.
 const HOSTILE_FLAGS: u64 = 11;
 const WRITE_READ_ONLY: u64 = 12;
+/// `sidt` and `sgdt` would reveal where the kernel's tables are.
+const STORE_IDT: u64 = 13;
+const STORE_GDT: u64 = 14;
 /// A page every address space has, mapped read-only.
 const READ_ONLY: *mut u8 = 0x50_0000 as *mut u8;
 
@@ -92,6 +95,18 @@ extern "C" fn _start(mode: u64) -> ! {
             unsafe { asm!("out 0xf4, eax", in("eax") 0x10u32) };
         }
         HOSTILE_FLAGS => hostile_flags(),
+        STORE_IDT => {
+            say("isolation: asking where the IDT is");
+            let mut table = [0u8; 10];
+            // SAFETY: meant to fault. Were it to run, it writes 10 bytes.
+            unsafe { asm!("sidt [{}]", in(reg) &mut table) };
+        }
+        STORE_GDT => {
+            say("isolation: asking where the GDT is");
+            let mut table = [0u8; 10];
+            // SAFETY: as for `sidt`.
+            unsafe { asm!("sgdt [{}]", in(reg) &mut table) };
+        }
         WRITE_READ_ONLY => {
             say("isolation: writing to read-only data");
             // SAFETY: reading it is fine; the write is meant to fault.

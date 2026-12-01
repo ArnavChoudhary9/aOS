@@ -9,7 +9,7 @@ Ideas to pick from after (or between) the main milestones. Each one becomes its 
 ## Builds
 
 - **W^X enforcement:** the kernel refuses W+X mappings; `tcc -run` moves to dual mapping (an RW alias plus an RX alias of the same frames).
-- **SMEP/SMAP/UMIP:** CR4 bits plus `stac`/`clac` around user copies.
+- **SMEP/SMAP:** CR4 bits plus `stac`/`clac` around user copies. (UMIP is on since 1.6.)
 - **UEFI boot:** Limine UEFI files in the ISO and on the disk; a gate matrix with OVMF (`/usr/share/edk2/ovmf/OVMF_CODE.fd` is already installed).
 - **CI:** GitHub Actions (or Forgejo) running `xtask check` and `gate --all` headless, using TCG if the runner lacks KVM.
 - **Rust `std` for aOS:** needs nightly plus a custom target (`x86_64-unknown-aos`) with `std` ported onto libaos; reconsider the stable-only decision.

@@ -137,6 +137,8 @@ pub fn run() {
             Mode(9, "fake-interrupt"),
             Mode(10, "port-output"),
             Mode(12, "write-read-only"),
+            Mode(13, "store-idt"),
+            Mode(14, "store-gdt"),
         ]);
         kinfo!("isolation: done, all forbidden accesses stopped, no memory lost");
     }
